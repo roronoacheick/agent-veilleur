@@ -2,14 +2,17 @@
 
 collecte → quarantaine de sécurité → normalisation → dédoublonnage → pré-filtrage
 → score heuristique → évaluation LLM (cache, lots, budget) → construction validée
-→ écriture idempotente via l'API.
+→ point de reprise → écriture idempotente via l'API.
 
 Chaque étape compte ce qui entre, ce qui sort et pourquoi elle rejette : ces
 compteurs alimentent les logs de confiance et le panneau « Coût » du dashboard.
+Chaque décision importante est aussi tracée dans le journal de confiance (règle 7),
+et l'état du run est sauvegardé en SQLite pour reprendre après un crash (règle 9).
 """
 
 from __future__ import annotations
 
+import logging
 import uuid
 from collections import Counter
 from collections.abc import Callable
@@ -38,8 +41,12 @@ from veilleur.pipeline.dedup import deduplicate
 from veilleur.pipeline.normalize import normalize
 from veilleur.pipeline.prefilter import EntityMatcher
 from veilleur.pipeline.scoring import Classification, Classifier, HeuristicScorer
+from veilleur.runtime.journal import Journal
+from veilleur.runtime.state import StateStore
 from veilleur.security import InjectionDetector
 from veilleur.text import truncate
+
+log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -100,6 +107,71 @@ class RunReport:
     def duplicates(self) -> int:
         return sum(r.write_status == "duplicate" for r in self.results)
 
+    def summary(self) -> dict[str, object]:
+        """Résumé compact : journal de confiance, historique SQLite, dashboard."""
+        duration = (
+            (self.finished_at - self.started_at).total_seconds() if self.finished_at else None
+        )
+        return {
+            "duration_s": duration,
+            "dry_run": self.dry_run,
+            "funnel": dict(self.funnel),
+            "rejections": dict(self.rejections),
+            "created": self.created,
+            "duplicates": self.duplicates,
+            "questions": len(self.questions),
+            "security_events": len(self.security_events),
+            "denied_sources": len(self.denied_sources),
+            "errors": len(self.errors),
+            "llm": llm_summary(self.llm),
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class ResumeResult:
+    run_id: str
+    stage: str
+    replayed: int
+    created: int
+    duplicates: int
+    errors: int
+    abandoned: bool
+
+
+def llm_summary(stats: LlmStats | None) -> dict[str, object] | None:
+    if stats is None:
+        return None
+    return {
+        "provider": stats.provider,
+        "model": stats.model,
+        "prompt_version": stats.prompt_version,
+        "prompt_sha": stats.prompt_sha,
+        "calls": stats.calls,
+        "items_sent": stats.items_sent,
+        "items_from_cache": stats.items_from_cache,
+        "items_fallback": stats.items_fallback,
+        "items_invalid": stats.items_invalid,
+        "deferred": stats.deferred,
+        "budget_exhausted": stats.budget_exhausted,
+        "failures": list(stats.failures),
+        "tokens": {
+            "input": stats.usage.input_tokens,
+            "output": stats.usage.output_tokens,
+            "cache_read": stats.usage.cache_read_tokens,
+            "cache_write": stats.usage.cache_write_tokens,
+            "total": stats.usage.total,
+            "naive_input_estimate": stats.naive_input_tokens,
+            "saved": stats.tokens_saved,
+        },
+        "savings_ratio": round(stats.savings_ratio, 4),
+        "cost_usd": round(stats.cost_usd, 6),
+    }
+
+
+def opportunity_key(candidate: Candidate) -> str:
+    """Clé d'idempotence d'une opportunité : thématique + URL canonique."""
+    return idempotency_key(candidate.theme.slug, candidate.cluster.representative.canonical_url)
+
 
 class Pipeline:
     def __init__(
@@ -111,6 +183,8 @@ class Pipeline:
         *,
         detector: InjectionDetector | None = None,
         llm: LlmScorer | None = None,
+        journal: Journal | None = None,
+        state: StateStore | None = None,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
         self._api = api
@@ -119,22 +193,52 @@ class Pipeline:
         self._collectors = collectors
         self._detector = detector
         self._llm = llm
+        self._journal = journal or Journal()
+        self._state = state
         self._clock = clock
         self._classifier = Classifier(config.classification)
         self._scorer = HeuristicScorer(config.scoring)
+
+    @property
+    def journal(self) -> Journal:
+        return self._journal
 
     def run_once(self, *, dry_run: bool = False) -> RunReport:
         now = self._clock()
         report = RunReport(run_id=uuid.uuid4().hex[:12], started_at=now, dry_run=dry_run)
         if self._llm is not None:
             report.llm = self._llm.new_stats()
+        if self._state is not None:
+            self._state.begin_run(report.run_id, now, dry_run=dry_run)
+        self._journal.emit("run_started", run_id=report.run_id, dry_run=dry_run)
+        try:
+            self._run(report, now, dry_run)
+        except Exception as exc:
+            # Un échec franc est tracé ; un arrêt brutal (kill, coupure) laisse le run
+            # « en cours » et sera repris par resume_interrupted().
+            report.finished_at = self._clock()
+            if self._state is not None:
+                self._state.fail_run(report.run_id, report.finished_at, repr(exc))
+            self._journal.emit(
+                "run_failed", run_id=report.run_id, error=repr(exc), summary=report.summary()
+            )
+            raise
+        report.finished_at = self._clock()
+        summary = report.summary()
+        if self._state is not None:
+            self._state.finish_run(report.run_id, report.finished_at, summary)
+            self._state.prune(report.finished_at, self._config.state.seen_retention_days)
+        self._journal.emit("run_finished", run_id=report.run_id, **summary)
+        return report
 
+    def _run(self, report: RunReport, now: datetime, dry_run: bool) -> None:
         themes = self._api.list_themes()
         entities = {t.id: self._api.list_entities(t.id) for t in themes}
         ctx = CollectContext(themes=themes, entities_by_theme=entities, now=now)
         self._ask_about_uncovered_themes(ctx, report, now)
 
         raw_items = self._collect(ctx, report)
+        self._stage(report, "analyse")
         safe_items = self._quarantine(raw_items, report)
 
         # Normalisation
@@ -158,6 +262,8 @@ class Pipeline:
             candidate = matcher.to_candidate(cluster, self._config.prefilter.min_entity_matches)
             if candidate is None:
                 report.rejections["prefilter: aucune entité suivie citée"] += 1
+            elif self._already_settled(candidate, now):
+                report.rejections["historique: déjà traité lors d'un run précédent"] += 1
             else:
                 candidates.append(candidate)
         report.funnel["candidates"] = len(candidates)
@@ -175,13 +281,29 @@ class Pipeline:
         report.funnel["scored"] = len(scored)
 
         # Évaluation LLM des meilleurs candidats seulement
+        self._stage(report, "llm")
         validated = self._assess_with_llm(scored, report, now) if self._llm else scored
         validated.sort(key=lambda s: s.score.total, reverse=True)
         report.funnel["validated"] = len(validated)
 
         self._write(validated, report, now, dry_run)
-        report.finished_at = self._clock()
-        return report
+
+    def _stage(self, report: RunReport, stage: str) -> None:
+        if self._state is not None:
+            self._state.set_stage(report.run_id, stage)
+
+    def _already_settled(self, candidate: Candidate, now: datetime) -> bool:
+        if self._state is None:
+            return False
+        outcome = self._state.settled_outcome(
+            opportunity_key(candidate), now, self._config.state.seen_retention_days
+        )
+        return outcome is not None
+
+    def _settle(self, s: ScoredCandidate, outcome: str, report: RunReport, now: datetime) -> None:
+        if self._state is not None and not report.dry_run:
+            rep = s.candidate.cluster.representative
+            self._state.settle(opportunity_key(s.candidate), rep.canonical_url, outcome, now)
 
     # ─── Étapes ──────────────────────────────────────────────────
 
@@ -199,6 +321,16 @@ class Pipeline:
             raw_items.extend(result.items)
             report.denied_sources.extend((source.id, u, r) for u, r in result.denied)
             report.errors.extend(result.errors)
+            self._journal.emit(
+                "source_collected",
+                run_id=report.run_id,
+                source_id=source.id,
+                kind=source.kind,
+                reliability=source.reliability,
+                items=len(result.items),
+                denied=[{"url": u, "reason": r} for u, r in result.denied],
+                errors=result.errors,
+            )
         report.funnel["collected"] = len(raw_items)
         if report.llm is not None and self._llm is not None:
             system = self._llm.system_tokens
@@ -218,16 +350,16 @@ class Pipeline:
             inspection = self._detector.inspect(item.title, item.summary, *item.categories)
             if inspection.suspicious:
                 report.rejections["security: injection suspectée (quarantaine)"] += 1
-                report.security_events.append(
-                    SecurityEvent(
-                        "collect",
-                        item.source_id,
-                        item.url,
-                        truncate(item.title, 120),
-                        inspection.score,
-                        inspection.summary,
-                    )
+                event = SecurityEvent(
+                    "collect",
+                    item.source_id,
+                    item.url,
+                    truncate(item.title, 120),
+                    inspection.score,
+                    inspection.summary,
                 )
+                report.security_events.append(event)
+                self._emit_security(report, event)
             else:
                 safe.append(item)
         report.funnel["safe"] = len(safe)
@@ -246,6 +378,7 @@ class Pipeline:
 
         items = {id(s): self._llm_item(s, cfg.max_excerpt_chars) for s in selected}
         results, from_cache = self._llm.assess(list(items.values()), now, report.llm)
+        self._journal.emit("llm_usage", run_id=report.run_id, **(llm_summary(report.llm) or {}))
 
         validated: list[ScoredCandidate] = []
         for s in selected:
@@ -260,23 +393,27 @@ class Pipeline:
             rep = s.candidate.cluster.representative
             if assessment.manipulation_suspected:
                 report.rejections["security: manipulation signalée par le modèle"] += 1
-                report.security_events.append(
-                    SecurityEvent(
-                        "llm",
-                        rep.source_id,
-                        rep.url,
-                        truncate(rep.title, 120),
-                        0,
-                        "le modèle a détecté une tentative de manipulation",
-                    )
+                event = SecurityEvent(
+                    "llm",
+                    rep.source_id,
+                    rep.url,
+                    truncate(rep.title, 120),
+                    0,
+                    "le modèle a détecté une tentative de manipulation",
                 )
+                report.security_events.append(event)
+                self._emit_security(report, event)
+                self._settle(s, "manipulation", report, now)
                 continue
             if assessment.needs_human and assessment.question:
                 report.rejections["llm: information à clarifier (question posée)"] += 1
                 report.questions.append(self._question_from(s, assessment, now))
+                self._settle(s, "question", report, now)
                 continue
             if not assessment.is_opportunity:
                 report.rejections["llm: pas une accroche exploitable"] += 1
+                self._emit_rejected(report, s, "pas une accroche exploitable", assessment)
+                self._settle(s, "not_an_opportunity", report, now)
                 continue
             s.score = ScoreBreakdown(
                 relevance=assessment.relevance,
@@ -293,9 +430,38 @@ class Pipeline:
             )
             if s.score.total < self._config.scoring.min_total:
                 report.rejections["llm: score final sous le seuil"] += 1
+                self._emit_rejected(report, s, "score final sous le seuil", assessment)
+                self._settle(s, "below_threshold", report, now)
                 continue
             validated.append(s)
         return validated
+
+    def _emit_security(self, report: RunReport, event: SecurityEvent) -> None:
+        self._journal.emit(
+            "security_quarantine",
+            run_id=report.run_id,
+            stage=event.stage,
+            source_id=event.source_id,
+            url=event.url,
+            title=event.title,
+            score=event.score,
+            signals=event.signals,
+        )
+
+    def _emit_rejected(
+        self, report: RunReport, s: ScoredCandidate, reason: str, assessment: Assessment
+    ) -> None:
+        rep = s.candidate.cluster.representative
+        self._journal.emit(
+            "candidate_rejected",
+            run_id=report.run_id,
+            url=rep.canonical_url,
+            title=rep.title,
+            theme=s.candidate.theme.slug,
+            reason=reason,
+            explanation=assessment.explanation,
+            scored_by=s.scored_by,
+        )
 
     def _llm_item(self, s: ScoredCandidate, max_excerpt: int) -> LlmItem:
         assert self._llm is not None
@@ -338,6 +504,7 @@ class Pipeline:
     def _write(
         self, items: list[ScoredCandidate], report: RunReport, now: datetime, dry_run: bool
     ) -> None:
+        ready: list[ScoredCandidate] = []
         for item in items:
             try:
                 item.opportunity = build_opportunity(item, now)
@@ -347,21 +514,149 @@ class Pipeline:
                 continue
             if dry_run:
                 item.write_status = "dry_run"
-                continue
-            try:
-                item.write_status = self._api.create_opportunity(item.opportunity).status
-            except ApiError as exc:
-                item.write_status = "error"
-                report.errors.append(f"écriture refusée : {exc}")
+            else:
+                ready.append(item)
         report.results = items
-        report.funnel["written"] = report.created
 
         if not dry_run:
+            if self._state is not None:
+                # Point de reprise : tout ce qui coûte (collecte, LLM) est fait.
+                self._state.checkpoint_writes(
+                    report.run_id,
+                    now,
+                    [i.opportunity for i in ready if i.opportunity],
+                    report.questions,
+                )
+                self._journal.emit(
+                    "checkpoint",
+                    run_id=report.run_id,
+                    opportunities=len(ready),
+                    questions=len(report.questions),
+                )
+            for item in ready:
+                assert item.opportunity is not None
+                item.write_status = self._send_opportunity(report.run_id, item.opportunity, now)
+                if item.write_status in ("created", "duplicate"):
+                    self._settle(item, "written", report, now)
+                self._emit_opportunity(report.run_id, item, now)
+                if item.write_status == "error":
+                    report.errors.append(f"écriture refusée : {item.opportunity.title}")
             for question in report.questions:
-                try:
-                    self._api.create_question(question)
-                except ApiError as exc:
-                    report.errors.append(f"question non enregistrée : {exc}")
+                status = self._send_question(report.run_id, question, now)
+                if status == "error":
+                    report.errors.append(f"question non enregistrée : {question.question[:80]}")
+        report.funnel["written"] = report.created
+
+    def _send_opportunity(self, run_id: str, opportunity: OpportunityCreate, now: datetime) -> str:
+        try:
+            status: str = self._api.create_opportunity(opportunity).status
+        except ApiError as exc:
+            log.warning("écriture refusée (%s) : %s", opportunity.idempotency_key[:12], exc)
+            status = "error"
+        if self._state is not None:
+            self._state.mark_written(run_id, opportunity.idempotency_key, status, now)
+        return status
+
+    def _send_question(self, run_id: str, question: QuestionCreate, now: datetime) -> str:
+        try:
+            status: str = self._api.create_question(question).status
+        except ApiError as exc:
+            log.warning("question non enregistrée : %s", exc)
+            status = "error"
+        if self._state is not None:
+            self._state.mark_written(run_id, question.idempotency_key, status, now)
+        self._journal.emit(
+            "question",
+            run_id=run_id,
+            key=question.idempotency_key,
+            reason=question.reason,
+            question=question.question,
+            source_urls=question.source_urls,
+            status=status,
+        )
+        return status
+
+    def _emit_opportunity(self, run_id: str, item: ScoredCandidate, now: datetime) -> None:
+        opp = item.opportunity
+        assert opp is not None
+        self._journal.emit(
+            "opportunity",
+            run_id=run_id,
+            key=opp.idempotency_key,
+            status=item.write_status,
+            theme=item.candidate.theme.slug,
+            type=opp.type,
+            title=opp.title,
+            score=opp.score,
+            scored_by=item.scored_by,
+            sensitive=opp.sensitive,
+            sensitive_reason=opp.sensitive_reason,
+            sources=[{"url": src.url, "publisher": src.publisher} for src in opp.sources],
+            entity_ids=opp.entity_ids,
+        )
+
+    # ─── Reprise après crash (règle 9) ───────────────────────────
+
+    def resume_interrupted(self) -> list[ResumeResult]:
+        """Termine les runs interrompus à partir de leur point de reprise.
+
+        Run interrompu pendant l'écriture : on rejoue seulement les écritures non
+        cochées (ni recollecte, ni appel LLM). Interrompu avant : rien à sauver,
+        le run est marqué abandonné ; le cache LLM évite de repayer les lots déjà
+        évalués au run suivant.
+        """
+        if self._state is None:
+            return []
+        results = []
+        for run in self._state.interrupted_runs():
+            now = self._clock()
+            pending = self._state.pending_writes(run.run_id)
+            if run.stage != "write" and not pending:
+                self._state.finish_run(
+                    run.run_id, now, {"resumed": False, "interrupted_at": run.stage}, "abandoned"
+                )
+                self._journal.emit("run_abandoned", run_id=run.run_id, interrupted_at=run.stage)
+                results.append(ResumeResult(run.run_id, run.stage, 0, 0, 0, 0, abandoned=True))
+                continue
+            counts: Counter[str] = Counter()
+            for write in pending:
+                if write.kind == "opportunity":
+                    opportunity = write.opportunity()
+                    status = self._send_opportunity(run.run_id, opportunity, now)
+                    if status != "error" and opportunity.sources:
+                        self._state.settle(
+                            write.key, str(opportunity.sources[0].url), "written", now
+                        )
+                else:
+                    status = self._send_question(run.run_id, write.question(), now)
+                counts[status] += 1
+            summary = {
+                "resumed": True,
+                "interrupted_at": run.stage,
+                "previous": run.summary or None,
+                "writes": self._state.write_counts(run.run_id),
+            }
+            self._state.finish_run(run.run_id, now, summary, "resumed")
+            result = ResumeResult(
+                run.run_id,
+                run.stage,
+                replayed=len(pending),
+                created=counts["created"],
+                duplicates=counts["duplicate"],
+                errors=counts["error"],
+                abandoned=False,
+            )
+            self._journal.emit(
+                "run_resumed",
+                run_id=run.run_id,
+                interrupted_at=run.stage,
+                replayed=result.replayed,
+                created=result.created,
+                duplicates=result.duplicates,
+                errors=result.errors,
+            )
+            results.append(result)
+        return results
 
     def _ask_about_uncovered_themes(
         self, ctx: CollectContext, report: RunReport, now: datetime
@@ -401,7 +696,7 @@ def build_opportunity(item: ScoredCandidate, now: datetime) -> OpportunityCreate
         summary = rep.excerpt if len(rep.excerpt) >= 20 else f"{rep.title} — {rep.publisher}"
     reason = item.sensitive_reason
     return OpportunityCreate(
-        idempotency_key=idempotency_key(candidate.theme.slug, rep.canonical_url),
+        idempotency_key=opportunity_key(candidate),
         theme_id=candidate.theme.id,
         type=item.type,
         title=truncate(rep.title, 200),
