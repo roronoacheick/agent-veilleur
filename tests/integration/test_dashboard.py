@@ -348,3 +348,27 @@ def test_radar_receives_source_scans_and_page_ships_it(client: TestClient) -> No
     page = client.get("/").text
     assert 'id="radar"' in page
     assert client.get("/static/radar.js").status_code == 200
+
+
+def test_graph_links_entities_that_share_an_opportunity(
+    client: TestClient, api: ApiClient, make_opportunity: Callable[..., OpportunityCreate]
+) -> None:
+    api.create_opportunity(make_opportunity(title="Classique PSG – OM dimanche soir"))
+    api.create_opportunity(
+        make_opportunity(title="Le PSG prolonge son capitaine", entity_ids=[7], type="hot_news")
+    )
+    graph = client.get("/api/graph").json()
+    nodes = {n["id"]: n for n in graph["nodes"]}
+    assert graph["opportunities"] == 2
+    assert nodes["e7"]["count"] == 2
+    assert nodes["e8"]["count"] == 1
+    assert nodes["e7"]["best_score"] == 87
+    shared = [link for link in graph["links"] if link["kind"] == "shared"]
+    assert shared == [{"source": "e7", "target": "e8", "kind": "shared", "weight": 1}]
+    hub = nodes["t1"]
+    assert hub["type"] == "theme"
+    assert hub["count"] == 3
+    # Les filtres du flux s'appliquent : un type sans entité commune ne garde aucun lien.
+    filtered = client.get("/api/graph", params={"type": "hot_news"}).json()
+    assert [n["id"] for n in filtered["nodes"] if n["type"] != "theme"] == ["e7"]
+    assert all(link["kind"] == "theme" for link in filtered["links"])

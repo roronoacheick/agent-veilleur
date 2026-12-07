@@ -264,6 +264,11 @@ def create_app(
             )
         return JSONResponse({"surface": filters.theme or "all", "items": items})
 
+    @app.get("/api/graph")
+    def graph(filters: Annotated[FeedFilters, Depends(filters_from)]) -> JSONResponse:
+        """Graphe 3D des entités (clubs, joueurs, compétitions), mêmes filtres que le flux."""
+        return JSONResponse(data.graph(filters))
+
     # ─── Flux en direct (SSE) ───
 
     @app.get("/events")

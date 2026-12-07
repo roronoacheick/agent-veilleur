@@ -181,11 +181,30 @@
       </div>
     </section>
 
+    <!-- ─── Constellation des entités ─── -->
+    <section class="panel" aria-labelledby="graph-title">
+      <header class="panel-head">
+        <h2 id="graph-title" class="panel-title"><span class="tag">05</span> Constellation des entités</h2>
+        <span class="panel-hint">reliées quand elles partagent une opportunité · clic : filtrer le flux</span>
+      </header>
+      <div id="graph" class="field-stage relative h-[420px] md:h-[480px]">
+        <p id="graph-caption" class="pointer-events-none absolute left-4 top-3 z-10 font-mono text-[11px] uppercase tracking-[0.2em] text-pitch"></p>
+        <ul id="graph-legend" class="pointer-events-none absolute bottom-3 left-4 z-10 flex flex-wrap gap-x-4 gap-y-1 font-mono text-[10px] text-slate-300" aria-label="Légende du graphe"></ul>
+        <div id="graph-tip" class="field-tip pointer-events-none absolute left-0 top-0 z-20 w-72" hidden>
+          <p class="font-mono text-[10px] uppercase tracking-widest text-signal" data-tip="kind"></p>
+          <p class="mt-1 font-display text-lg font-semibold leading-tight text-white" data-tip="name"></p>
+          <p class="mt-1 font-mono text-[11px] text-pitch" data-tip="count"></p>
+          <p class="mt-2 text-xs leading-snug text-slate-300" data-tip="headline"></p>
+          <p class="mt-2 font-mono text-[10px] text-muted" data-tip="links"></p>
+        </div>
+      </div>
+    </section>
+
     <div class="grid gap-5 xl:grid-cols-12">
       <!-- ─── Coûts ─── -->
       <section class="panel xl:col-span-7" aria-labelledby="cost-title">
         <header class="panel-head">
-          <h2 id="cost-title" class="panel-title"><span class="tag">05</span> Sobriété : tokens et coût par run</h2>
+          <h2 id="cost-title" class="panel-title"><span class="tag">06</span> Sobriété : tokens et coût par run</h2>
           <button type="button" class="panel-link" onclick="toggleCostTable()" aria-controls="cost-table">tableau</button>
         </header>
         <div class="grid gap-4 p-4 md:grid-cols-5">
@@ -204,7 +223,7 @@
       <!-- ─── Frise des runs ─── -->
       <section class="panel xl:col-span-5" aria-labelledby="runs-title">
         <header class="panel-head">
-          <h2 id="runs-title" class="panel-title"><span class="tag">06</span> Frise des runs</h2>
+          <h2 id="runs-title" class="panel-title"><span class="tag">07</span> Frise des runs</h2>
           <span class="panel-hint">point de reprise SQLite</span>
         </header>
         <div id="runs" class="max-h-[340px] overflow-y-auto" hx-get="/partials/runs" hx-trigger="load, refresh, every 30s"></div>
@@ -215,7 +234,7 @@
       <!-- ─── Sécurité ─── -->
       <section class="panel xl:col-span-7" aria-labelledby="sec-title">
         <header class="panel-head">
-          <h2 id="sec-title" class="panel-title"><span class="tag">07</span> Sécurité</h2>
+          <h2 id="sec-title" class="panel-title"><span class="tag">08</span> Sécurité</h2>
           <span class="panel-hint">prompt injection · collecte refusée</span>
         </header>
         <div id="security" hx-get="/partials/security" hx-trigger="load, refresh, every 60s"></div>
@@ -224,7 +243,7 @@
       <!-- ─── Sources ─── -->
       <section class="panel xl:col-span-5" aria-labelledby="src-title">
         <header class="panel-head">
-          <h2 id="src-title" class="panel-title"><span class="tag">08</span> État des sources</h2>
+          <h2 id="src-title" class="panel-title"><span class="tag">09</span> État des sources</h2>
           <span class="panel-hint">dernier passage</span>
         </header>
         <div id="sources" hx-get="/partials/sources" hx-trigger="load, refresh, every 60s"></div>
@@ -234,7 +253,7 @@
     <!-- ─── Administration ─── -->
     <section class="panel" aria-labelledby="admin-title">
       <header class="panel-head">
-        <h2 id="admin-title" class="panel-title"><span class="tag">09</span> Disciplines et entités suivies</h2>
+        <h2 id="admin-title" class="panel-title"><span class="tag">10</span> Disciplines et entités suivies</h2>
         <span class="panel-hint">aucun code à modifier pour ajouter un sport</span>
       </header>
       <div id="admin" hx-get="/partials/admin" hx-trigger="load"></div>
@@ -249,5 +268,6 @@
   <script type="module" src="/static/field.js"></script>
   <script src="/static/funnel.js"></script>
   <script src="/static/radar.js"></script>
+  <script type="module" src="/static/graph.js"></script>
 </body>
 </html>

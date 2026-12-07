@@ -20,7 +20,7 @@
       const el = document.getElementById(id);
       if (el) htmx.trigger(el, "refresh");
     });
-    if (ids.includes("feed") && window.veilleurField) window.veilleurField.refresh();
+    if (ids.includes("feed")) { window.veilleurField?.refresh(); window.veilleurGraph?.refresh(); }
   };
   document.body.addEventListener("themes-changed", () => refresh("kpis", "feed"));
 
