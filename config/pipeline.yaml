@@ -93,3 +93,14 @@ llm:
     claude-haiku-5-5: {input: 0.10, output: 0.50, cache_read: 0.01, cache_write: 0.125}
     claude-sonnet-5-5: {input: 2.00, output: 10.00, cache_read: 0.10, cache_write: 2.50}
     claude-opus-5-5: {input: 4.00, output: 20.00, cache_read: 0.20, cache_write: 5.00}
+
+# Règle 3 : exécution autonome (commande `veilleur schedule`).
+scheduler:
+  interval_minutes: 30
+  jitter_seconds: 60             # évite de frapper toutes les sources à heure fixe
+  run_on_start: true
+  misfire_grace_seconds: 300     # un run manqué (machine en veille) est rattrapé une fois
+
+# Règle 9 : point de reprise SQLite (data/state.sqlite3).
+state:
+  seen_retention_days: 14        # un article déjà traité n'est plus réévalué pendant ce délai
