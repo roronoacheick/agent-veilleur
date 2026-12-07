@@ -159,6 +159,37 @@ def cmd_schedule(settings: Settings) -> int:
     return 0
 
 
+def cmd_dashboard(settings: Settings, host: str, port: int) -> int:
+    """Salle de contrôle web : opportunités, questions, sécurité, coûts, runs, réglages."""
+    import uvicorn
+
+    from veilleur.dashboard import DashboardData, JournalReader, RunTrigger, create_app
+
+    configure_logging(settings.log_level, settings.log_format)
+
+    def run_now() -> str:
+        agent = build_agent(settings)
+        try:
+            agent.pipeline.resume_interrupted()
+            report = agent.pipeline.run_once()
+        finally:
+            agent.close()
+        return f"run {report.run_id} terminé : {report.created} créée(s)"
+
+    api = ApiClient.from_settings(settings)
+    state = StateStore(settings.state_file)
+    data = DashboardData(api, state, JournalReader(settings.logs_dir))
+    app = create_app(data, run_trigger=RunTrigger(run_now))
+    print(f"Salle de contrôle : http://{host}:{port}", file=sys.stderr)
+    try:
+        # Le flux SSE garde des connexions ouvertes : arrêt rapide sur Ctrl-C.
+        uvicorn.run(app, host=host, port=port, log_level="warning", timeout_graceful_shutdown=2)
+    finally:
+        api.close()
+        state.close()
+    return 0
+
+
 def cmd_runs(settings: Settings, limit: int) -> int:
     """Historique des runs enregistrés dans le point de reprise SQLite."""
     if not settings.state_file.exists():
@@ -193,6 +224,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     run.add_argument("--dry-run", action="store_true", help="ne rien écrire dans la base")
     run.add_argument("--limit", type=int, default=15, help="nb d'opportunités affichées")
     sub.add_parser("schedule", help="mode autonome : un run à intervalle régulier")
+    dash = sub.add_parser("dashboard", help="salle de contrôle web")
+    dash.add_argument("--host", default="127.0.0.1", help="127.0.0.1 par défaut (local)")
+    dash.add_argument("--port", type=int, default=8000)
     runs = sub.add_parser("runs", help="historique des runs (point de reprise SQLite)")
     runs.add_argument("--limit", type=int, default=20)
 
@@ -204,6 +238,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return cmd_run(settings, dry_run=args.dry_run, limit=args.limit)
     if args.command == "schedule":
         return cmd_schedule(settings)
+    if args.command == "dashboard":
+        return cmd_dashboard(settings, args.host, args.port)
     if args.command == "runs":
         return cmd_runs(settings, args.limit)
     return 2  # pragma: no cover
