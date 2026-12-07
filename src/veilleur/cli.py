@@ -44,13 +44,24 @@ def print_report(report: RunReport, limit: int) -> None:
     mode = " (simulation, rien n'est écrit)" if report.dry_run else ""
     print(f"Run {report.run_id}{mode}")
     funnel = report.funnel
-    steps = ["collected", "normalized", "unique", "candidates", "scored", "written"]
+    steps = [
+        "collected",
+        "safe",
+        "normalized",
+        "unique",
+        "candidates",
+        "scored",
+        "validated",
+        "written",
+    ]
     labels = {
         "collected": "collectés",
+        "safe": "sûrs",
         "normalized": "normalisés",
         "unique": "uniques",
         "candidates": "candidats",
-        "scored": "retenus",
+        "scored": "classés",
+        "validated": "validés",
         "written": "écrits",
     }
     print("  Entonnoir : " + " → ".join(f"{funnel.get(s, 0)} {labels[s]}" for s in steps))
@@ -58,6 +69,23 @@ def print_report(report: RunReport, limit: int) -> None:
         print(f"  Déjà en base (idempotence) : {report.duplicates}")
     for reason, count in report.rejections.most_common():
         print(f"  ✗ {count:>4} × {reason}")
+    if report.llm:
+        llm = report.llm
+        simulated = " (simulé)" if llm.provider == "fake" else ""
+        print(
+            f"  LLM {llm.provider}/{llm.model}{simulated} · prompt {llm.prompt_version} "
+            f"({llm.prompt_sha}) · {llm.calls} appel(s), {llm.items_sent} envoyés, "
+            f"{llm.items_from_cache} en cache, {llm.items_fallback} en repli"
+        )
+        print(
+            f"  Tokens : {llm.usage.input_tokens} entrée + {llm.usage.output_tokens} sortie "
+            f"+ {llm.usage.cache_read_tokens} lus en cache · coût ≈ {llm.cost_usd:.5f} $ · "
+            f"économie vs envoi brut ≈ {llm.savings_ratio:.0%}"
+        )
+        for failure in llm.failures:
+            print(f"  ⚠ LLM : {failure}")
+    for event in report.security_events:
+        print(f"  🛡 {event.stage} · {event.source_id} · {event.title} → {event.signals}")
     for source_id, url, reason in report.denied_sources:
         print(f"  ⛔ {source_id} refusée : {reason} ({url})")
     for error in report.errors:
@@ -65,10 +93,10 @@ def print_report(report: RunReport, limit: int) -> None:
     for question in report.questions:
         print(f"  ? {question.question}")
     for item in report.results[:limit]:
-        flag = " ⚠ SENSIBLE" if item.classification.sensitive_reason else ""
+        flag = " ⚠ SENSIBLE" if item.sensitive_reason else ""
         rep = item.candidate.cluster.representative
         print(
-            f"  [{item.score.total:>3}] {item.classification.type.value:<15} "
+            f"  [{item.score.total:>3}] {item.type.value:<15} {item.scored_by:<9} "
             f"{item.candidate.theme.slug:<10} {rep.title[:70]}{flag}"
         )
 
