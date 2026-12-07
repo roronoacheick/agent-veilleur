@@ -2,6 +2,8 @@
 
 from veilleur.domain.models import (
     Entity,
+    EntityCreate,
+    EntityUpdate,
     Opportunity,
     OpportunityCreate,
     OpportunityType,
@@ -11,10 +13,14 @@ from veilleur.domain.models import (
     ScoreBreakdown,
     SourceRef,
     Theme,
+    ThemeCreate,
+    ThemeUpdate,
 )
 
 __all__ = [
     "Entity",
+    "EntityCreate",
+    "EntityUpdate",
     "Opportunity",
     "OpportunityCreate",
     "OpportunityType",
@@ -24,4 +30,6 @@ __all__ = [
     "ScoreBreakdown",
     "SourceRef",
     "Theme",
+    "ThemeCreate",
+    "ThemeUpdate",
 ]

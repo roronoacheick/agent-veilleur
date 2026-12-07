@@ -132,6 +132,40 @@ class Opportunity(OpportunityCreate):
     created_at: AwareDatetime
 
 
+# ─── Administration (dashboard) : thématiques et entités, saisies par un humain ──
+
+
+class ThemeCreate(_Strict):
+    slug: Slug
+    name: str = Field(min_length=1, max_length=80)
+    active: bool = True
+    keywords: list[str] = Field(default_factory=list, max_length=50)
+    zones: list[str] = Field(default_factory=list, max_length=20)
+
+
+class ThemeUpdate(_Strict):
+    name: str | None = Field(default=None, min_length=1, max_length=80)
+    active: bool | None = None
+    keywords: list[str] | None = Field(default=None, max_length=50)
+    zones: list[str] | None = Field(default=None, max_length=20)
+
+
+class EntityCreate(_Strict):
+    theme_id: int = Field(gt=0)
+    type: Slug
+    name: str = Field(min_length=1, max_length=120)
+    aliases: list[str] = Field(default_factory=list, max_length=30)
+    zone: str | None = Field(default=None, max_length=20)
+    active: bool = True
+
+
+class EntityUpdate(_Strict):
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    aliases: list[str] | None = Field(default=None, max_length=30)
+    zone: str | None = Field(default=None, max_length=20)
+    active: bool | None = None
+
+
 class QuestionReason(StrEnum):
     AMBIGUOUS = "ambiguous"
     CONTRADICTORY = "contradictory"
