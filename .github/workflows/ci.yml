@@ -36,3 +36,36 @@ jobs:
 
       - name: Pytest
         run: pytest --cov=veilleur --cov=mock_api --cov-report=term-missing
+
+  docker:
+    name: Image Docker
+    runs-on: ubuntu-latest
+    needs: quality
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Valider docker-compose.yml
+        run: docker compose config --quiet
+
+      - name: Construire l'image
+        run: docker build -t agent-veilleur:ci .
+
+      - name: Vérifier l'image (non root, CLI installée)
+        run: |
+          test "$(docker run --rm agent-veilleur:ci id -u)" = "10001"
+          docker run --rm agent-veilleur:ci veilleur --version
+
+      - name: Démarrer la pile et vérifier la santé
+        run: |
+          docker compose up -d --build --wait --wait-timeout 120
+          curl -fsS http://127.0.0.1:8000/ > /dev/null
+          curl -fsS http://127.0.0.1:8001/health
+          docker compose ps
+
+      - name: Logs en cas d'échec
+        if: failure()
+        run: docker compose logs --no-color
+
+      - name: Arrêter la pile
+        if: always()
+        run: docker compose down -v
