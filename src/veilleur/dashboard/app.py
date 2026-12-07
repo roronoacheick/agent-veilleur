@@ -63,6 +63,7 @@ LIVE_EVENTS = {
     "opportunity",
     "question",
     "security_quarantine",
+    "source_collected",
     "run_started",
     "run_finished",
     "run_failed",

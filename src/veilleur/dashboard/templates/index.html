@@ -43,9 +43,8 @@
   <header class="relative z-10 border-b border-edge bg-night/60 backdrop-blur-md">
     <div class="mx-auto flex max-w-[1600px] flex-wrap items-center gap-x-6 gap-y-3 px-4 py-3 sm:px-6">
       <div class="flex items-center gap-3">
-        <div class="grid h-9 w-9 place-items-center rounded-md border border-pitch/40 bg-pitch/10">
-          <svg viewBox="0 0 24 24" class="h-5 w-5 text-pitch" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18"/><circle cx="12" cy="12" r="3"/></svg>
-        </div>
+        <canvas id="radar" class="radar h-12 w-12" data-state="idle" role="img"
+                aria-label="Radar de veille : chaque source scannée, opportunité ou article piégé apparaît en écho"></canvas>
         <div>
           <div class="brand font-display text-xl font-bold leading-none tracking-[0.18em] text-white">VEILLEUR</div>
           <div class="font-mono text-[10px] uppercase tracking-[0.3em] text-muted">salle de contrôle · v{{ version }}</div>
@@ -249,5 +248,6 @@
   <script src="/static/dashboard.js"></script>
   <script type="module" src="/static/field.js"></script>
   <script src="/static/funnel.js"></script>
+  <script src="/static/radar.js"></script>
 </body>
 </html>

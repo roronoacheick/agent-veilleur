@@ -112,6 +112,7 @@
   source.onerror = () => setState("err", "reconnexion…");
   const on = (name, handler) => source.addEventListener(name, (msg) => {
     let ev; try { ev = JSON.parse(msg.data); } catch { return; }
+    document.dispatchEvent(new CustomEvent("veilleur:event", { detail: { name, data: ev } }));
     pushLive(ev, true);
     handler(ev);
   });
@@ -127,6 +128,7 @@
   on("question", () => debounced("questions", "kpis"));
   on("security_quarantine", () => debounced("security", "kpis"));
   on("run_started", () => refresh("runs"));
+  on("source_collected", () => {}); // écho sur le radar uniquement
   ["run_finished", "run_failed", "run_resumed"].forEach((n) => on(n, () => {
     refresh("runs", "kpis", "feed", "security", "sources", "questions");
     loadCharts();

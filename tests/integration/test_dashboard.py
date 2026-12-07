@@ -338,3 +338,13 @@ def test_live_partial_embeds_escaped_json(client: TestClient) -> None:
     assert "</" not in payload  # impossible de fermer la balise script depuis les données
     events = json.loads(payload)
     assert events[0]["event"] == "security_quarantine"
+
+
+def test_radar_receives_source_scans_and_page_ships_it(client: TestClient) -> None:
+    from veilleur.dashboard.app import LIVE_EVENTS
+
+    # Le radar du bandeau s'allume sur ces événements du flux SSE.
+    assert {"source_collected", "opportunity", "security_quarantine"} <= LIVE_EVENTS
+    page = client.get("/").text
+    assert 'id="radar"' in page
+    assert client.get("/static/radar.js").status_code == 200
