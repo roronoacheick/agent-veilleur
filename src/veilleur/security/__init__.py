@@ -8,7 +8,12 @@ from veilleur.security.injection import (
     sanitize_untrusted,
 )
 from veilleur.security.rate_limiter import DomainRateLimiter
-from veilleur.security.robots import RobotsDecision, RobotsPolicy, user_agent_token
+from veilleur.security.robots import (
+    RobotsDecision,
+    RobotsPolicy,
+    parse_content_signals,
+    user_agent_token,
+)
 
 __all__ = [
     "DomainRateLimiter",
@@ -18,6 +23,7 @@ __all__ = [
     "RobotsPolicy",
     "SecurityConfig",
     "load_security_config",
+    "parse_content_signals",
     "sanitize_untrusted",
     "user_agent_token",
 ]
