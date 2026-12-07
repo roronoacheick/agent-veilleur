@@ -13,7 +13,7 @@ from datetime import datetime
 from veilleur.config.pipeline import ClassificationConfig, ScoringConfig
 from veilleur.domain.articles import Candidate
 from veilleur.domain.models import OpportunityType, ScoreBreakdown
-from veilleur.pipeline.text import KeywordIndex, fold
+from veilleur.text import KeywordIndex, fold
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,6 +55,15 @@ class HeuristicScorer:
     def __init__(self, config: ScoringConfig) -> None:
         self._config = config
 
+    def total(self, relevance: int, freshness: int, virality: int, reliability: int) -> int:
+        w = self._config.weights
+        return _clamp(
+            w.relevance * relevance
+            + w.freshness * freshness
+            + w.virality * virality
+            + w.reliability * reliability
+        )
+
     def score(
         self, candidate: Candidate, classification: Classification, now: datetime
     ) -> ScoreBreakdown:
@@ -76,13 +85,7 @@ class HeuristicScorer:
         bonus = min(cfg.multi_source_bonus * (independent - 1), cfg.multi_source_bonus_max)
         reliability = _clamp(max(a.reliability for a in cluster.articles) * 100 + bonus)
 
-        w = cfg.weights
-        total = _clamp(
-            w.relevance * relevance
-            + w.freshness * freshness
-            + w.virality * virality
-            + w.reliability * reliability
-        )
+        total = self.total(relevance, freshness, virality, reliability)
 
         names = ", ".join(sorted({e.name for e in candidate.entities}))[:80]
         sources_txt = (
