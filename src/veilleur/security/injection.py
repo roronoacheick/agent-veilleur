@@ -10,6 +10,7 @@ Le texte externe ne parle jamais au modèle avec autorité :
 
 from __future__ import annotations
 
+import html
 import re
 import unicodedata
 from dataclasses import dataclass, field
@@ -29,7 +30,7 @@ _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 
 def sanitize_untrusted(text: str, max_chars: int | None = None) -> str:
     """Rend un texte externe inoffensif à insérer entre nos balises de délimitation."""
-    text = unicodedata.normalize("NFKC", text)
+    text = unicodedata.normalize("NFKC", html.unescape(text))  # « &lt; » devient « < », neutralisé
     text = _CONTROL.sub(" ", _HIDDEN.sub("", text))
     text = text.replace("<", "‹").replace(">", "›")
     text = " ".join(text.split())
@@ -82,9 +83,14 @@ class InjectionDetector:
         ]
 
     def inspect(self, *texts: str) -> InjectionReport:
-        """Analyse le texte brut (HTML caché compris) et sa version repliée."""
+        """Analyse le texte brut (HTML caché compris), décodé et replié.
+
+        Le décodage des entités HTML (``&lt;system&gt;`` → ``<system>``) déjoue les
+        balises de rôle déguisées que les flux RSS transportent encodées.
+        """
         raw = " ".join(texts)
-        candidates = (raw, fold(raw))
+        decoded = html.unescape(html.unescape(raw))  # double encodage compris
+        candidates = (raw, decoded, fold(decoded))
         score = 0
         matches: list[str] = []
         for pattern_id, weight, regex in self._patterns:
