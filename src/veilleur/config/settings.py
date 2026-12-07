@@ -1,0 +1,57 @@
+"""Paramètres d'exécution lus depuis l'environnement (préfixe ``VEILLEUR_``) ou ``.env``."""
+
+from __future__ import annotations
+
+from functools import lru_cache
+from pathlib import Path
+from typing import Literal
+
+from pydantic import Field, HttpUrl, SecretStr, field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR"]
+
+
+class Settings(BaseSettings):
+    """Tout ce qui varie d'un environnement à l'autre. Aucune valeur métier ici :
+    thématiques et entités viennent de l'API, les sources de ``config/sources.yaml``."""
+
+    model_config = SettingsConfigDict(
+        env_prefix="VEILLEUR_",
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    # API de la base d'opportunités (mock ou API pédagogique : seule l'URL change)
+    api_base_url: str = "http://localhost:8001"
+    api_key: SecretStr = SecretStr("dev-key-change-me")
+    api_timeout_s: float = Field(default=10.0, gt=0, le=120)
+    api_max_retries: int = Field(default=3, ge=0, le=10)
+
+    # Fichiers locaux
+    config_dir: Path = Path("config")
+    data_dir: Path = Path("data")
+
+    # Comportement
+    log_level: LogLevel = "INFO"
+    user_agent: str = Field(
+        default="AgentVeilleur/0.1 (+https://github.com/roronoacheick/agent-veilleur)",
+        min_length=10,
+    )
+    llm_provider: str = "fake"
+
+    @field_validator("api_base_url")
+    @classmethod
+    def _valid_url(cls, value: str) -> str:
+        HttpUrl(value)  # lève une ValidationError si l'URL est invalide
+        return value.rstrip("/")
+
+    @property
+    def sources_file(self) -> Path:
+        return self.config_dir / "sources.yaml"
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    return Settings()

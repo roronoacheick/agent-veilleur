@@ -1,0 +1,53 @@
+# Sources d'information autorisées.
+#
+# - kind         : type de collecteur qui traite la source (rss, rss_search, ...)
+# - url          : URL fixe ; url_template : URL paramétrée par {query} (nom d'entité suivie)
+# - themes       : slugs des thématiques couvertes, "*" = toutes les thématiques actives
+# - reliability  : score de fiabilité 0..1, utilisé dans le scoring et contre les fausses infos
+# - rate_limit_per_min : plafond de requêtes vers ce domaine
+#
+# Ajouter une discipline : ajouter la thématique en base + (optionnel) ses flux ici.
+# Les sources "rss_search" couvrent automatiquement toute nouvelle thématique.
+version: 1
+
+sources:
+  - id: lequipe-football
+    name: L'Équipe — Football
+    kind: rss
+    url: https://dwh.lequipe.fr/api/edito/rss?path=/Football/
+    themes: [football]
+    language: fr
+    reliability: 0.9
+
+  - id: rmc-football
+    name: RMC Sport — Football
+    kind: rss
+    url: https://rmcsport.bfmtv.com/rss/football/
+    themes: [football]
+    language: fr
+    reliability: 0.85
+
+  - id: bbc-football
+    name: BBC Sport — Football
+    kind: rss
+    url: https://feeds.bbci.co.uk/sport/football/rss.xml
+    themes: [football]
+    language: en
+    reliability: 0.9
+
+  - id: lequipe-basket
+    name: L'Équipe — Basket
+    kind: rss
+    url: https://dwh.lequipe.fr/api/edito/rss?path=/Basket/
+    themes: [basketball]
+    language: fr
+    reliability: 0.9
+
+  - id: google-news-entities
+    name: Google News — recherche par entité suivie
+    kind: rss_search
+    url_template: https://news.google.com/rss/search?q={query}&hl=fr&gl=FR&ceid=FR:fr
+    themes: ["*"]
+    language: fr
+    reliability: 0.6
+    rate_limit_per_min: 20
