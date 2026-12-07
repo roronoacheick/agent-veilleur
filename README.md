@@ -28,6 +28,7 @@ veilleur run --dry-run   # un run de veille complet, sans rien écrire
 veilleur run             # un run qui alimente la base d'opportunités
 veilleur schedule        # mode autonome : un run toutes les 30 min (Ctrl-C pour arrêter)
 veilleur runs            # historique des runs (statut, créations, coût)
+veilleur dashboard       # salle de contrôle sur http://127.0.0.1:8000
 pytest                   # lance les tests
 ```
 
@@ -90,6 +91,30 @@ Wikipédia.
 - Sans clé, le fournisseur simulé (`VEILLEUR_LLM_PROVIDER=fake`) permet de tout faire tourner.
   Pour Claude : `VEILLEUR_LLM_PROVIDER=anthropic` et `ANTHROPIC_API_KEY` dans `.env`.
 
+## Dashboard : la salle de contrôle
+
+`veilleur dashboard` ouvre une page unique au look « régie sportive », construite avec FastAPI,
+Jinja2, Tailwind, HTMX, Chart.js et SSE. Elle se met à jour en direct pendant les runs.
+
+| Panneau | Contenu |
+|---|---|
+| Tableau d'affichage | Opportunités, sujets sensibles, questions ouvertes, runs, coût et tokens économisés sur 24 h |
+| Opportunités | Flux filtrable (discipline, type, score, sensible, recherche). Chaque carte détaille son score justifié et ses sources |
+| En direct | Journal de confiance diffusé en SSE, avec un bandeau défilant des dernières détections |
+| Questions de l'agent | Ce qu'il n'a pas voulu deviner, avec ses sources |
+| Sobriété | Tokens (entrée, sortie, cache) et coût par run, avec une vue tableau |
+| Frise des runs | Statut (terminé, repris après crash, échec), entonnoir et coût. Un bouton « Lancer un run » est disponible |
+| Sécurité | Signaux d'injection, articles mis en quarantaine, collectes refusées |
+| État des sources | Dernier passage de chaque source : OK, ignorée, en erreur ou refusée |
+| Disciplines et entités | Ajouter un sport ou une entité, activer ou désactiver : aucun code à modifier |
+
+**Sécurité de l'affichage.**
+- Tout le contenu collecté est échappé, côté serveur (Jinja2) comme côté navigateur (`textContent`).
+- Les liens sortants sont isolés (`noopener noreferrer nofollow`).
+- Les actions d'écriture exigent l'en-tête HTMX, ce qui protège contre les envois depuis un autre site.
+- Par défaut, le dashboard n'écoute que sur 127.0.0.1.
+- Rien n'est publié automatiquement : l'agent propose, un humain décide.
+
 ## Autonomie et traçabilité
 
 - **Exécution autonome** (`veilleur schedule`) : APScheduler lance un run à intervalle régulier
@@ -115,6 +140,6 @@ Wikipédia.
 - [x] Étape 3 : scoring LLM et sécurité (prompt injection, fiabilité des sources)
 - [x] Étape 4 : logs de confiance, reprise après crash, planificateur
 - [x] Étape 5 : autres collectors
-- [ ] Étape 6 : dashboard
+- [x] Étape 6 : dashboard
 - [ ] Étape 7 : Docker et documentation
 - [ ] Étape 8 : finitions
