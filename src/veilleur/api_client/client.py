@@ -1,0 +1,203 @@
+"""Client HTTP de l'API de la base d'opportunités.
+
+- Seule voie de lecture/écriture de la base (règle 1).
+- Chaque objet est revalidé par Pydantic juste avant l'envoi : rien de mal formé ne part.
+- Les réponses sont validées elles aussi : un format inattendu est une erreur explicite.
+- Nouvel essai avec backoff exponentiel sur erreurs réseau, 429 et 5xx uniquement.
+- Écritures idempotentes : un 409 (clé déjà connue) est un succès « duplicate ».
+"""
+
+from __future__ import annotations
+
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any, Literal, TypeVar
+
+import httpx
+from pydantic import BaseModel, TypeAdapter, ValidationError
+
+from veilleur import __version__
+from veilleur.api_client.errors import (
+    ApiRequestError,
+    ApiResponseError,
+    ApiUnavailableError,
+)
+from veilleur.config.settings import Settings
+from veilleur.domain.models import (
+    Entity,
+    Opportunity,
+    OpportunityCreate,
+    Question,
+    QuestionCreate,
+    Theme,
+)
+
+T = TypeVar("T")
+
+_RETRYABLE_STATUS = {429, 500, 502, 503, 504}
+
+
+@dataclass(frozen=True, slots=True)
+class WriteResult:
+    id: int
+    status: Literal["created", "duplicate"]
+
+    @property
+    def created(self) -> bool:
+        return self.status == "created"
+
+
+class ApiClient:
+    def __init__(
+        self,
+        base_url: str,
+        api_key: str,
+        *,
+        timeout_s: float = 10.0,
+        max_retries: int = 3,
+        user_agent: str = f"AgentVeilleur/{__version__}",
+        backoff_base_s: float = 0.5,
+        http_client: httpx.Client | None = None,
+        sleep: Callable[[float], None] = time.sleep,
+    ) -> None:
+        self._headers = {
+            "X-API-Key": api_key,
+            "User-Agent": user_agent,
+            "Accept": "application/json",
+        }
+        self._client = http_client or httpx.Client(base_url=base_url, timeout=timeout_s)
+        self._owns_client = http_client is None
+        self._max_retries = max_retries
+        self._backoff_base_s = backoff_base_s
+        self._sleep = sleep
+
+    @classmethod
+    def from_settings(cls, settings: Settings) -> ApiClient:
+        return cls(
+            settings.api_base_url,
+            settings.api_key.get_secret_value(),
+            timeout_s=settings.api_timeout_s,
+            max_retries=settings.api_max_retries,
+            user_agent=settings.user_agent,
+        )
+
+    def close(self) -> None:
+        if self._owns_client:
+            self._client.close()
+
+    def __enter__(self) -> ApiClient:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self.close()
+
+    # ─── Transport ────────────────────────────────────────────────
+
+    def _request(self, method: str, path: str, **kwargs: Any) -> httpx.Response:
+        last_error: Exception | None = None
+        for attempt in range(self._max_retries + 1):
+            if attempt:
+                self._sleep(self._backoff_base_s * 2 ** (attempt - 1))
+            try:
+                response = self._client.request(method, path, headers=self._headers, **kwargs)
+            except httpx.TransportError as exc:
+                last_error = exc
+                continue
+            if response.status_code in _RETRYABLE_STATUS:
+                last_error = ApiUnavailableError(f"HTTP {response.status_code} sur {path}")
+                continue
+            return response
+        raise ApiUnavailableError(
+            f"{method} {path} en échec après {self._max_retries + 1} tentatives : {last_error}"
+        ) from last_error
+
+    @staticmethod
+    def _raise_for_status(response: httpx.Response) -> None:
+        if response.is_success:
+            return
+        try:
+            detail = response.json().get("detail", response.text)
+        except ValueError:
+            detail = response.text
+        raise ApiRequestError(response.status_code, str(detail))
+
+    @staticmethod
+    def _parse(response: httpx.Response, adapter: TypeAdapter[T]) -> T:
+        try:
+            return adapter.validate_python(response.json())
+        except (ValueError, ValidationError) as exc:
+            raise ApiResponseError(f"réponse inattendue : {exc}") from exc
+
+    def _get(self, path: str, adapter: TypeAdapter[T], **params: Any) -> T:
+        clean = {k: v for k, v in params.items() if v is not None}
+        response = self._request("GET", path, params=clean)
+        self._raise_for_status(response)
+        return self._parse(response, adapter)
+
+    def _write(self, path: str, payload: BaseModel) -> WriteResult:
+        validated = _revalidate(payload)
+        response = self._request("POST", path, json=validated.model_dump(mode="json"))
+        if response.status_code == 409:
+            body = self._parse(response, TypeAdapter(dict[str, Any]))
+            if "id" in body:
+                return WriteResult(id=int(body["id"]), status="duplicate")
+        self._raise_for_status(response)
+        body = self._parse(response, TypeAdapter(dict[str, Any]))
+        try:
+            return WriteResult(id=int(body["id"]), status="created")
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ApiResponseError(f"accusé d'écriture invalide : {body!r}") from exc
+
+    # ─── Lecture ──────────────────────────────────────────────────
+
+    def health(self) -> bool:
+        try:
+            response = self._request("GET", "/health")
+        except ApiUnavailableError:
+            return False
+        return response.is_success
+
+    def list_themes(self, *, active_only: bool = True) -> list[Theme]:
+        return self._get("/themes", _THEMES, active=True if active_only else None)
+
+    def list_entities(
+        self, theme_id: int | None = None, *, active_only: bool = True
+    ) -> list[Entity]:
+        return self._get(
+            "/entities", _ENTITIES, theme_id=theme_id, active=True if active_only else None
+        )
+
+    def list_opportunities(
+        self, theme_id: int | None = None, since: datetime | None = None, limit: int = 100
+    ) -> list[Opportunity]:
+        return self._get(
+            "/opportunities",
+            _OPPORTUNITIES,
+            theme_id=theme_id,
+            since=since.isoformat() if since else None,
+            limit=limit,
+        )
+
+    def list_questions(self, status: str | None = None) -> list[Question]:
+        return self._get("/questions", _QUESTIONS, status=status)
+
+    # ─── Écriture ─────────────────────────────────────────────────
+
+    def create_opportunity(self, opportunity: OpportunityCreate) -> WriteResult:
+        return self._write("/opportunities", opportunity)
+
+    def create_question(self, question: QuestionCreate) -> WriteResult:
+        return self._write("/questions", question)
+
+
+def _revalidate[M: BaseModel](payload: M) -> M:
+    """Revalide un modèle (il a pu être muté ou construit sans validation)."""
+    return type(payload).model_validate(payload.model_dump())
+
+
+_THEMES = TypeAdapter(list[Theme])
+_ENTITIES = TypeAdapter(list[Entity])
+_OPPORTUNITIES = TypeAdapter(list[Opportunity])
+_QUESTIONS = TypeAdapter(list[Question])
