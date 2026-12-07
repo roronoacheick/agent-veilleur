@@ -35,6 +35,7 @@ class Settings(BaseSettings):
 
     # Comportement
     log_level: LogLevel = "INFO"
+    log_format: Literal["text", "json"] = "text"
     user_agent: str = Field(
         default="AgentVeilleur/0.1 (+https://github.com/roronoacheick/agent-veilleur)",
         min_length=10,
@@ -59,6 +60,14 @@ class Settings(BaseSettings):
     @property
     def security_file(self) -> Path:
         return self.config_dir / "security.yaml"
+
+    @property
+    def state_file(self) -> Path:
+        return self.data_dir / "state.sqlite3"
+
+    @property
+    def logs_dir(self) -> Path:
+        return self.data_dir / "logs"
 
 
 @lru_cache(maxsize=1)
