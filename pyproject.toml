@@ -19,6 +19,7 @@ dependencies = [
     "feedparser>=6.0",
     "rapidfuzz>=3.9",
     "anthropic>=2.17",
+    "apscheduler>=3.11,<4",
 ]
 
 [project.optional-dependencies]

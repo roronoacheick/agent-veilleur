@@ -3,14 +3,17 @@
 from __future__ import annotations
 
 import argparse
+import signal
 import sys
 from collections.abc import Sequence
+from typing import Any
 
 from veilleur import __version__
 from veilleur.api_client import ApiClient, ApiError
 from veilleur.bootstrap import build_agent
-from veilleur.config import Settings, load_sources
-from veilleur.pipeline import RunReport
+from veilleur.config import Settings, load_pipeline_config, load_sources
+from veilleur.pipeline import ResumeResult, RunReport
+from veilleur.runtime import StateStore, configure_logging
 
 
 def cmd_check(settings: Settings) -> int:
@@ -101,9 +104,23 @@ def print_report(report: RunReport, limit: int) -> None:
         )
 
 
+def print_resumed(results: list[ResumeResult]) -> None:
+    for r in results:
+        if r.abandoned:
+            print(f"↺ Run {r.run_id} interrompu ({r.stage}) : rien à rejouer, marqué abandonné")
+        else:
+            print(
+                f"↺ Run {r.run_id} interrompu pendant l'écriture : {r.replayed} écriture(s) "
+                f"rejouée(s) → {r.created} créée(s), {r.duplicates} déjà en base, "
+                f"{r.errors} erreur(s)"
+            )
+
+
 def cmd_run(settings: Settings, *, dry_run: bool, limit: int) -> int:
     agent = build_agent(settings)
     try:
+        if not dry_run:
+            print_resumed(agent.pipeline.resume_interrupted())
         report = agent.pipeline.run_once(dry_run=dry_run)
     except ApiError as exc:
         print(f"✗ API : {exc}", file=sys.stderr)
@@ -111,6 +128,59 @@ def cmd_run(settings: Settings, *, dry_run: bool, limit: int) -> int:
     finally:
         agent.close()
     print_report(report, limit)
+    print(f"  Journal de confiance : {settings.logs_dir}/trust-{report.started_at:%Y-%m-%d}.jsonl")
+    return 0
+
+
+def cmd_schedule(settings: Settings) -> int:
+    """Mode autonome : un run toutes les N minutes, jusqu'à l'arrêt (Ctrl-C, SIGTERM)."""
+    from veilleur.runtime.scheduler import build_scheduler
+
+    configure_logging(settings.log_level, settings.log_format)
+    config = load_pipeline_config(settings.pipeline_file)
+    agent = build_agent(settings, mirror_journal_to_log=True)
+    scheduler = build_scheduler(agent.pipeline, config.scheduler)
+
+    def stop(signum: int, _frame: Any) -> None:
+        scheduler.shutdown(wait=False)
+
+    signal.signal(signal.SIGTERM, stop)
+    print(
+        f"Agent veilleur autonome : un run toutes les {config.scheduler.interval_minutes} min "
+        "(Ctrl-C pour arrêter)",
+        file=sys.stderr,
+    )
+    try:
+        scheduler.start()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        agent.close()
+    return 0
+
+
+def cmd_runs(settings: Settings, limit: int) -> int:
+    """Historique des runs enregistrés dans le point de reprise SQLite."""
+    if not settings.state_file.exists():
+        print("Aucun run enregistré pour l'instant.")
+        return 0
+    store = StateStore(settings.state_file)
+    try:
+        for run in store.recent_runs(limit):
+            summary = run.summary
+            llm = summary.get("llm") or {}
+            duration = summary.get("duration_s")
+            print(
+                f"{run.started_at:%Y-%m-%d %H:%M} {run.run_id} {run.status:<9} "
+                f"{'simulation ' if run.dry_run else ''}"
+                f"créées={summary.get('created', '-')} "
+                f"doublons={summary.get('duplicates', '-')} "
+                f"coût≈{llm.get('cost_usd', 0):.5f}$ "
+                f"durée={f'{duration:.1f}s' if duration is not None else '-'}"
+                + (f" erreur={run.error}" if run.error else "")
+            )
+    finally:
+        store.close()
     return 0
 
 
@@ -122,6 +192,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     run = sub.add_parser("run", help="exécuter un run complet de veille")
     run.add_argument("--dry-run", action="store_true", help="ne rien écrire dans la base")
     run.add_argument("--limit", type=int, default=15, help="nb d'opportunités affichées")
+    sub.add_parser("schedule", help="mode autonome : un run à intervalle régulier")
+    runs = sub.add_parser("runs", help="historique des runs (point de reprise SQLite)")
+    runs.add_argument("--limit", type=int, default=20)
 
     args = parser.parse_args(argv)
     settings = Settings()
@@ -129,6 +202,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         return cmd_check(settings)
     if args.command == "run":
         return cmd_run(settings, dry_run=args.dry_run, limit=args.limit)
+    if args.command == "schedule":
+        return cmd_schedule(settings)
+    if args.command == "runs":
+        return cmd_runs(settings, args.limit)
     return 2  # pragma: no cover
 
 
