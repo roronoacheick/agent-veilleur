@@ -9,10 +9,46 @@ base d'opportunités, via l'API.
 
 > Projet du hackathon agents IA, HETIC Bachelor Data & IA. Sujet : [fiche de mission](docs/sujet_1_detection_opportunites.pdf).
 
-🚧 **En construction.** La documentation complète (architecture, règles, sécurité, coûts) arrive au
-fil des étapes.
+**En 30 secondes.** Toutes les 30 minutes, l'agent lit des flux RSS, un calendrier éditorial,
+des API de matchs et les tendances Wikipédia. Il écarte ce qui est interdit, piégé, déjà vu ou
+hors sujet. Il ne soumet au LLM que quelques extraits par lot, puis écrit des opportunités sourcées,
+scorées et datées. Quand une information est floue, il pose une question au lieu d'inventer. Une
+salle de contrôle web montre tout en direct : opportunités, coût, sécurité et historique des runs.
 
 ## Démarrage rapide
+
+### Avec Docker (recommandé)
+
+```bash
+cp .env.example .env          # facultatif : sans clé, LLM simulé
+docker compose up --build     # API mock + agent autonome + salle de contrôle
+```
+
+Ouvrir ensuite <http://localhost:8000>. Le premier run démarre tout de suite, puis un run a lieu
+toutes les 30 minutes.
+
+| Service | Rôle | Port |
+|---|---|---|
+| `api` | Mock de l'API de la base d'opportunités | `127.0.0.1:8001` (doc : `/docs`) |
+| `agent` | `veilleur schedule` : runs autonomes, logs JSON sur la sortie standard | aucun |
+| `dashboard` | `veilleur dashboard` : salle de contrôle | `127.0.0.1:8000` |
+
+- Les trois services partagent une seule image, construite en deux étapes et exécutée par un
+  utilisateur non root.
+- `config/` est monté en lecture seule : une source ajoutée est prise en compte au run suivant,
+  sans reconstruire l'image.
+- L'état (point de reprise, journal, cache LLM) vit dans le volume `veilleur-data`. Il survit donc
+  aux redémarrages : `docker compose restart agent` reprend là où l'agent s'était arrêté.
+- Un verrou de fichier partagé garantit qu'il n'y a jamais deux runs à la fois, même quand l'un est
+  lancé par l'agent planifié et l'autre depuis le dashboard.
+
+```bash
+docker compose logs -f agent                   # journal de confiance en direct (JSON)
+docker compose exec agent veilleur runs        # historique des runs
+docker compose down                            # arrêt (ajouter -v pour effacer les données)
+```
+
+### En local (Python 3.12)
 
 ```bash
 python3.12 -m venv .venv && source .venv/bin/activate
@@ -32,6 +68,35 @@ veilleur dashboard       # salle de contrôle sur http://127.0.0.1:8000
 pytest                   # lance les tests
 ```
 
+## Architecture
+
+```mermaid
+flowchart LR
+    subgraph Sources["Sources autorisées"]
+        RSS[Flux RSS]
+        CAL[Calendrier éditorial]
+        API_S[TheSportsDB / football-data]
+        WIKI[Tendances Wikipédia]
+    end
+    subgraph Agent["Agent veilleur"]
+        COL[Collecte polie<br/>robots.txt, Content-Signal, quotas]
+        SEC[Quarantaine<br/>prompt injection]
+        PIPE[Normalisation, dédoublonnage,<br/>pré-filtrage, score justifié]
+        LLM[Validation LLM par lots<br/>cache, budget de tokens]
+        CK[(Point de reprise<br/>SQLite)]
+        LOG[[Journal de confiance<br/>JSONL]]
+    end
+    BASE[(API de la base<br/>d'opportunités)]
+    DASH[Salle de contrôle<br/>humain dans la boucle]
+
+    Sources --> COL --> SEC --> PIPE --> LLM --> CK --> BASE
+    BASE -- thématiques, entités --> PIPE
+    Agent -.-> LOG
+    LOG -. SSE .-> DASH
+    BASE --> DASH
+    DASH -- disciplines, entités --> BASE
+```
+
 ## Le pipeline en bref
 
 ```
@@ -49,6 +114,21 @@ collecte (RSS, calendrier, API sportives, tendances ; robots.txt et refus des IA
 Sur les flux réels, le pré-filtrage écarte environ 70 % des articles avant toute étape coûteuse.
 Tous les seuils et mots-clés sont dans [`config/pipeline.yaml`](config/pipeline.yaml), les
 sources dans [`config/sources.yaml`](config/sources.yaml).
+
+## Les 10 règles, et où elles vivent
+
+| # | Règle | Ce que fait l'agent | Preuve |
+|---|---|---|---|
+| 1 | Toujours passer par l'API | Lecture et écriture uniquement via le client HTTP. Chaque requête et chaque réponse sont validées par des modèles Pydantic stricts | `api_client/`, `tests/integration/test_api_client.py` |
+| 2 | Rien en dur | Thématiques et entités viennent de l'API. Sources, seuils et mots-clés sont en YAML. Un sport s'ajoute depuis le dashboard | `config/`, `test_add_theme_without_code.py` |
+| 3 | Travaille seul | APScheduler lance un run toutes les N minutes, sans prompt humain | `runtime/scheduler.py`, service `agent` |
+| 4 | N'invente rien | Chaque opportunité cite ses sources. Les dates d'événement viennent des API. Une information floue devient une question | `pipeline/runner.py`, `test_llm_pipeline.py` |
+| 5 | Le web n'est pas fiable | Le texte est nettoyé et délimité. La détection d'injection met les articles suspects en quarantaine. La sortie du LLM est validée par schéma | `security/`, `test_injection.py` |
+| 6 | Un humain valide | L'agent ne publie rien : il propose, signale les sujets sensibles et laisse la main au dashboard | `domain/models.py` (`sensitive`), dashboard |
+| 7 | Des logs qui donnent confiance | Journal JSONL : sources lues ou refusées, raisons, tokens, coût, questions. Les secrets sont masqués | `runtime/journal.py`, `data/logs/` |
+| 8 | Sobriété | Pré-filtrage, dédoublonnage, lots, double cache, quotas, budget de tokens. Environ 92 % de tokens économisés | `llm/`, panneau « Sobriété » |
+| 9 | Robustesse | Point de reprise SQLite avant écriture, rejeu sans LLM, idempotence, verrou de run | `runtime/state.py`, `test_resilience.py` |
+| 10 | Ne pas attendre les autres | Un mock fidèle de l'API permet de tout développer et tester. Passer à l'API réelle ne demande que de changer une URL et une clé | `src/mock_api/`, `.env.example` |
 
 ## Sources
 
@@ -133,6 +213,52 @@ Jinja2, Tailwind, HTMX, Chart.js et SSE. Elle se met à jour en direct pendant l
 - **Dédoublonnage entre runs** : un article déjà tranché (publié, refusé par le modèle ou transformé
   en question) n'est plus réévalué pendant 14 jours.
 
+## Configuration
+
+Tout ce qui varie d'un environnement à l'autre passe par des variables d'environnement (voir
+[`.env.example`](.env.example)). Le reste se règle dans `config/`.
+
+| Variable | Rôle | Défaut |
+|---|---|---|
+| `VEILLEUR_API_BASE_URL`, `VEILLEUR_API_KEY` | API de la base d'opportunités (mock ou API réelle) | mock local |
+| `VEILLEUR_LLM_PROVIDER` | `fake` (simulé, gratuit) ou `anthropic` | `fake` |
+| `ANTHROPIC_API_KEY` | Clé Claude, lue seulement si le fournisseur est `anthropic` | aucune |
+| `FOOTBALL_DATA_API_KEY` | football-data.org (sans clé : source ignorée) | aucune |
+| `THESPORTSDB_API_KEY` | TheSportsDB (sans clé : clé de test publique) | aucune |
+| `VEILLEUR_DATA_DIR`, `VEILLEUR_CONFIG_DIR` | Dossiers d'état et de configuration | `data`, `config` |
+| `VEILLEUR_LOG_FORMAT` | `text` ou `json` | `text` (`json` dans Docker) |
+
+| Fichier | Contenu |
+|---|---|
+| [`config/sources.yaml`](config/sources.yaml) | Sources, discipline couverte, fiabilité, paramètres |
+| [`config/pipeline.yaml`](config/pipeline.yaml) | Seuils, poids du score, LLM, budget, planificateur |
+| [`config/security.yaml`](config/security.yaml) | Motifs d'injection et leurs poids |
+| [`config/calendar.yaml`](config/calendar.yaml) | Journées thématiques sourcées |
+
+## Structure du dépôt
+
+```
+src/veilleur/
+  api_client/   client HTTP de l'API, validé par Pydantic
+  collectors/   RSS, calendrier, API sportives, tendances ; collecte polie
+  pipeline/     normalisation, dédoublonnage, pré-filtrage, score, orchestration
+  llm/          prompts versionnés, fournisseurs, cache, budget
+  security/     détection d'injection, robots.txt, limitation de débit
+  runtime/      journal de confiance, point de reprise, verrou, planificateur
+  dashboard/    salle de contrôle (FastAPI, Jinja2, HTMX, SSE)
+src/mock_api/   mock de l'API de la base d'opportunités
+tests/          tests unitaires et d'intégration (flux et pages réels en fixtures)
+```
+
+## Qualité
+
+- `pytest` : plus de 200 tests. Ils couvrent entre autres les crashs simulés à chaque étape d'un
+  run, un article piégé, l'échappement XSS du dashboard, un sport ajouté sans code et un run
+  manuel concurrent d'un run planifié.
+- `ruff check` et `ruff format` sans avertissement.
+- CI GitHub Actions à chaque push : lint, tests avec couverture, construction de l'image Docker.
+- Commits conventionnels, une PR par étape.
+
 ## Avancement
 
 - [x] Étape 1 : squelette, configuration, mock de l'API, client API validé
@@ -141,5 +267,5 @@ Jinja2, Tailwind, HTMX, Chart.js et SSE. Elle se met à jour en direct pendant l
 - [x] Étape 4 : logs de confiance, reprise après crash, planificateur
 - [x] Étape 5 : autres collectors
 - [x] Étape 6 : dashboard
-- [ ] Étape 7 : Docker et documentation
+- [x] Étape 7 : Docker et documentation
 - [ ] Étape 8 : finitions
