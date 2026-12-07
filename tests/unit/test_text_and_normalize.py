@@ -47,6 +47,30 @@ def test_keyword_index_matches_word_prefixes_only() -> None:
     assert index.find(fold("inviolenté")) == []
 
 
+def test_keyword_index_whole_word_marker() -> None:
+    index = KeywordIndex(["finale$", "affiche$", "violen"])
+    assert index.find(fold("La finale de la Coupe")) == ["finale"]
+    assert index.find(fold("Le PSG finalement prolongé, il affichera ses ambitions")) == []
+    assert index.find(fold("Violences au stade")) == ["violen"]
+    assert KeywordIndex(["final$", "final"]).find("finalement") == ["final"]  # préfixe prioritaire
+
+
+@pytest.mark.parametrize(
+    ("title", "expected"),
+    [
+        ("L'équipe type de la 15e journée de Ligue 1", "hot_news"),
+        ("Le PSG finalement prolongé", "hot_news"),
+        ("PSG – OM : l'affiche du dimanche soir", "scheduled_event"),
+        ("Tirage au sort de la Ligue des champions", "scheduled_event"),
+    ],
+)
+def test_classifier_on_real_titles(title: str, expected: str) -> None:
+    keywords = pipeline_config().classification.type_keywords
+    hits = {t: KeywordIndex(k).find(fold(title)) for t, k in keywords.items()}
+    found = next((str(t) for t, h in hits.items() if h), "hot_news")
+    assert found == expected
+
+
 @pytest.mark.parametrize(
     ("url", "expected"),
     [

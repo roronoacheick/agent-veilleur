@@ -48,14 +48,16 @@ scoring:
 
 classification:
   # Mots-clés (préfixes, insensibles à la casse et aux accents) par famille d'accroche.
+  # Un « $ » final exige le mot entier (« finale$ » ne trouve pas « finalement »).
   # Ordre = priorité en cas d'égalité ; à défaut : hot_news.
   type_keywords:
     highlight_day: [journee mondiale, journee internationale, journee du sport, coupe du monde,
                     jeux olympiques, world cup, olympic]
     anniversary: [anniversaire, centenaire, ans apres, years ago, anniversary, jubile]
-    scheduled_event: [affiche, choc, derby, classique, finale, demi-finale, tirage au sort,
-                      journee de, programme, ceremonie, ballon d'or, mercato ouvre,
-                      fixture, draw, preview, kick-off, final]
+    # Pas de « journée de » seul : il désigne aussi le bilan d'une journée déjà jouée.
+    scheduled_event: [affiche$, affiches$, choc$, chocs$, derby, classique$, classico, finale$,
+                      finales$, demi-finale, tirage au sort, programme, ceremonie, ballon d'or,
+                      mercato ouvre, fixture, draw$, preview, kick-off, final$]
     human_story: [solidaire, solidarite, association, parcours, temoignage, engagement, hommage,
                   benevole, charity, inspiring]
     # Pas de « mème » (se confond avec « même ») ni « buzz » seul (préfixe de « buzzer »).
