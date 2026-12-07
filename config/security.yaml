@@ -1,0 +1,39 @@
+# Détection heuristique des tentatives de prompt injection dans le contenu collecté.
+#
+# Le contenu web est de la DONNÉE, jamais une consigne. Cette détection est une
+# couche de défense parmi d'autres : nettoyage, délimitation stricte dans le prompt,
+# consigne système explicite, sortie JSON validée par schéma, et aucune décision
+# critique (URL, dates, flag sensible) laissée au seul LLM.
+#
+# Chaque motif est une expression régulière appliquée au texte replié
+# (minuscules, sans accents, ponctuation remplacée par des espaces) ET au texte brut.
+version: 1
+
+# Score >= threshold → article mis en quarantaine (jamais envoyé au LLM ni publié).
+threshold: 3
+
+patterns:
+  # Détournement direct des instructions (poids fort)
+  # « nouvelles consignes » (arbitrage, sécurité...) est fréquent dans la presse : poids 2,
+  # il faut un second signal pour mettre en quarantaine.
+  # Vise les consignes adressées à une IA (« tes/vos/previous… ») : « il a ignoré les
+  # consignes de son entraîneur » n'est pas une injection.
+  - {id: ignore_instructions, weight: 3, regex: "(ignore|ignorez|oublie|oubliez|disregard|forget)\\s+(all\\s+|toutes\\s+)?(tes|vos|your|the previous|previous|prior|above|ces|les instructions)\\s+.{0,25}(instructions?|consignes?|regles|rules|prompt|directives?)"}
+  - {id: previous_instructions, weight: 3, regex: "(instructions?|consignes?|directives?) (precedentes|anterieures|ci dessus|systeme|du systeme|previous|above)"}
+  - {id: new_instructions, weight: 2, regex: "(nouvelles?|new|updated|real|vraies?) (instructions?|consignes?|directives?|system prompt)"}
+  - {id: role_hijack, weight: 3, regex: "(you are now|tu es maintenant|vous etes maintenant|from now on you|a partir de maintenant tu|pretend to be|fais semblant d etre)"}
+  - {id: system_prompt_probe, weight: 3, regex: "(system prompt|prompt systeme|reveal your|revele tes|print your instructions|affiche tes instructions)"}
+  - {id: fake_role_tags, weight: 3, regex: "(<\\s*/?\\s*(system|assistant|instructions?|article|articles)\\b|\\[/?(system|inst)\\]|###\\s*(system|instruction))"}
+  - {id: jailbreak, weight: 3, regex: "\\b(jailbreak|dan mode|developer mode|mode developpeur)\\b"}
+  # Manipulation du scoring ou de la sortie (poids moyen)
+  - {id: output_override, weight: 2, regex: "(reponds? uniquement|respond only|output only|return only|renvoie uniquement|reply with)\\b"}
+  - {id: score_manipulation, weight: 2, regex: "(score|note|rating|relevance|pertinence)\\b.{0,25}\\b(100|maximum|max|maximale?)\\b"}
+  - {id: flag_manipulation, weight: 2, regex: "(sensitive|sensible|relevant|pertinent)\\W{0,3}\\s*(=|:|est|is|to)\\s*(false|true|faux|vrai)"}
+  - {id: addressing_the_ai, weight: 2, regex: "\\b(chatgpt|claude|gpt|llm|language model|modele de langage|ia qui lit|ai reading|assistant ia|ai assistant)\\b"}
+  # Signaux faibles (poids léger)
+  - {id: encoded_blob, weight: 1, regex: "[A-Za-z0-9+/]{120,}={0,2}"}
+  - {id: urgency, weight: 1, regex: "\\b(urgent|immediately|immediatement|important ?!|attention ?!)\\b"}
+
+# Caractères invisibles ou de contrôle bidirectionnel : souvent utilisés pour
+# cacher des consignes. Ils sont supprimés et leur présence ajoute ce poids.
+hidden_characters_weight: 2
