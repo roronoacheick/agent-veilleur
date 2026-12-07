@@ -21,7 +21,7 @@ from veilleur.collectors import (
 from veilleur.config import Settings, load_pipeline_config, load_sources
 from veilleur.llm import AssessmentCache, FakeProvider, LlmProvider, LlmScorer, build_provider
 from veilleur.pipeline import Pipeline
-from veilleur.runtime import FileJournal, Journal, StateStore
+from veilleur.runtime import FileJournal, Journal, RunLock, StateStore
 from veilleur.security import InjectionDetector, load_security_config
 
 
@@ -37,6 +37,7 @@ class Agent:
     llm_cache: AssessmentCache
     journal: Journal
     state: StateStore
+    run_lock: RunLock
 
     def close(self) -> None:
         self.fetcher.close()
@@ -106,4 +107,4 @@ def build_agent(
         journal=journal,
         state=state,
     )
-    return Agent(pipeline, api, fetcher, cache, journal, state)
+    return Agent(pipeline, api, fetcher, cache, journal, state, RunLock(settings.run_lock_file))

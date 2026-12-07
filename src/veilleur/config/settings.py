@@ -80,6 +80,10 @@ class Settings(BaseSettings):
         return self.data_dir / "state.sqlite3"
 
     @property
+    def run_lock_file(self) -> Path:
+        return self.data_dir / "run.lock"
+
+    @property
     def logs_dir(self) -> Path:
         return self.data_dir / "logs"
 

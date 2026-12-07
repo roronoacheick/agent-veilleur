@@ -139,7 +139,7 @@ def cmd_schedule(settings: Settings) -> int:
     configure_logging(settings.log_level, settings.log_format)
     config = load_pipeline_config(settings.pipeline_file)
     agent = build_agent(settings, mirror_journal_to_log=True)
-    scheduler = build_scheduler(agent.pipeline, config.scheduler)
+    scheduler = build_scheduler(agent.pipeline, config.scheduler, lock=agent.run_lock)
 
     def stop(signum: int, _frame: Any) -> None:
         scheduler.shutdown(wait=False)
@@ -170,8 +170,11 @@ def cmd_dashboard(settings: Settings, host: str, port: int) -> int:
     def run_now() -> str:
         agent = build_agent(settings)
         try:
-            agent.pipeline.resume_interrupted()
-            report = agent.pipeline.run_once()
+            with agent.run_lock.hold() as acquired:
+                if not acquired:
+                    return "un run est déjà en cours (agent planifié)"
+                agent.pipeline.resume_interrupted()
+                report = agent.pipeline.run_once()
         finally:
             agent.close()
         return f"run {report.run_id} terminé : {report.created} créée(s)"

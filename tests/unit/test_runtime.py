@@ -6,6 +6,7 @@ import json
 import logging
 import threading
 from datetime import timedelta
+from pathlib import Path
 from typing import Any
 
 from apscheduler.schedulers.background import BackgroundScheduler
@@ -13,7 +14,7 @@ from apscheduler.schedulers.background import BackgroundScheduler
 from tests.helpers import NOW
 from veilleur.config.pipeline import SchedulerConfig
 from veilleur.domain import OpportunityCreate
-from veilleur.runtime import JsonFormatter, StateStore
+from veilleur.runtime import JsonFormatter, RunLock, StateStore
 from veilleur.runtime.scheduler import JOB_ID, build_scheduler, run_job
 
 # ─── Planificateur ───
@@ -71,6 +72,21 @@ def test_failing_run_never_stops_the_scheduler(caplog: Any) -> None:
     with caplog.at_level(logging.ERROR):
         assert run_job(pipeline) is None  # type: ignore[arg-type]
     assert "nouvel essai" in caplog.text
+    assert pipeline.runs == 1
+
+
+def test_run_lock_is_shared_across_processes(tmp_path: Path) -> None:
+    """Agent planifié et dashboard (deux conteneurs) : jamais deux runs en même temps."""
+    lock = RunLock(tmp_path / "run.lock")
+    other = RunLock(tmp_path / "run.lock")  # autre processus, même fichier
+    pipeline = StubPipeline()
+    with lock.hold() as acquired:
+        assert acquired
+        with other.hold() as second:
+            assert not second
+        assert run_job(pipeline, lock=other) is None  # type: ignore[arg-type]
+        assert pipeline.runs == 0  # créneau sauté, rien d'abandonné à tort
+    assert run_job(pipeline, lock=other) is not None  # type: ignore[arg-type]
     assert pipeline.runs == 1
 
 
