@@ -1,0 +1,69 @@
+# Pile complète : API mock + agent autonome + salle de contrôle.
+#   docker compose up --build        puis http://localhost:8000
+#
+# Les clés (ANTHROPIC_API_KEY, FOOTBALL_DATA_API_KEY…) sont lues dans .env,
+# jamais écrites ici. Sans .env, l'agent tourne avec le LLM simulé.
+# Les ports ne sont publiés que sur 127.0.0.1 : rien n'est exposé au réseau.
+
+name: veilleur
+
+x-agent: &agent
+  build: .
+  env_file:
+    - path: .env
+      required: false
+  environment:
+    # Prioritaires sur .env : adresses et chemins propres aux conteneurs.
+    VEILLEUR_API_BASE_URL: http://api:8001
+    VEILLEUR_API_KEY: ${MOCK_API_KEY:-dev-key-change-me}
+    VEILLEUR_CONFIG_DIR: /app/config
+    VEILLEUR_DATA_DIR: /data
+    VEILLEUR_LOG_FORMAT: json
+  volumes:
+    - veilleur-data:/data          # point de reprise, journal de confiance, cache LLM
+    - ./config:/app/config:ro      # sources et réglages modifiables sans reconstruire
+  depends_on:
+    api:
+      condition: service_healthy
+  restart: unless-stopped
+
+services:
+  api:
+    build: .
+    command: ["veilleur-mock"]
+    environment:
+      MOCK_API_HOST: 0.0.0.0
+      MOCK_API_KEY: ${MOCK_API_KEY:-dev-key-change-me}
+      MOCK_API_DB_PATH: /data/mock_api.sqlite3
+    volumes:
+      - api-data:/data
+    ports:
+      - "127.0.0.1:8001:8001"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+    restart: unless-stopped
+
+  agent:
+    <<: *agent
+    command: ["veilleur", "schedule"]
+    stop_grace_period: 30s         # SIGTERM : le run en cours a le temps de finir proprement
+
+  dashboard:
+    <<: *agent
+    command: ["veilleur", "dashboard", "--host", "0.0.0.0", "--port", "8000"]
+    ports:
+      - "127.0.0.1:8000:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/static/dashboard.css', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  api-data:
+  veilleur-data:
