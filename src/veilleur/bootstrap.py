@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 
 import httpx
@@ -11,6 +12,7 @@ from veilleur.collectors import CollectorRegistry, PoliteFetcher, RssCollector
 from veilleur.config import Settings, load_pipeline_config, load_sources
 from veilleur.llm import AssessmentCache, FakeProvider, LlmProvider, LlmScorer, build_provider
 from veilleur.pipeline import Pipeline
+from veilleur.runtime import FileJournal, Journal, StateStore
 from veilleur.security import InjectionDetector, load_security_config
 
 
@@ -20,11 +22,15 @@ class Agent:
     api: ApiClient
     fetcher: PoliteFetcher
     llm_cache: AssessmentCache
+    journal: Journal
+    state: StateStore
 
     def close(self) -> None:
         self.fetcher.close()
         self.api.close()
         self.llm_cache.close()
+        self.journal.close()
+        self.state.close()
 
 
 def build_agent(
@@ -33,6 +39,9 @@ def build_agent(
     api: ApiClient | None = None,
     web_client: httpx.Client | None = None,
     llm_provider: LlmProvider | None = None,
+    journal: Journal | None = None,
+    state: StateStore | None = None,
+    mirror_journal_to_log: bool = False,
 ) -> Agent:
     config = load_pipeline_config(settings.pipeline_file)
     sources = load_sources(settings.sources_file)
@@ -63,5 +72,21 @@ def build_agent(
         )
     cache = AssessmentCache(settings.data_dir / "llm_cache.sqlite3", config.llm.cache_ttl_hours)
     scorer = LlmScorer(llm_provider, config.llm, cache)
-    pipeline = Pipeline(api, sources, config, registry, detector=detector, llm=scorer)
-    return Agent(pipeline, api, fetcher, cache)
+
+    # Règle 7 : journal de confiance ; les clés connues sont masquées par précaution.
+    secrets = [settings.api_key.get_secret_value(), os.getenv("ANTHROPIC_API_KEY", "")]
+    journal = journal or FileJournal(
+        settings.logs_dir, secrets=secrets, mirror_to_log=mirror_journal_to_log
+    )
+    state = state or StateStore(settings.state_file)  # règle 9 : point de reprise
+    pipeline = Pipeline(
+        api,
+        sources,
+        config,
+        registry,
+        detector=detector,
+        llm=scorer,
+        journal=journal,
+        state=state,
+    )
+    return Agent(pipeline, api, fetcher, cache, journal, state)

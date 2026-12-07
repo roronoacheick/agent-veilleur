@@ -96,9 +96,26 @@ class LlmConfig(_Cfg):
     pricing_usd_per_mtok: dict[str, ModelPricing] = Field(default_factory=dict)
 
 
+class SchedulerConfig(_Cfg):
+    """Règle 3 : l'agent tourne seul, à intervalle régulier."""
+
+    interval_minutes: int = Field(default=30, ge=1, le=1440)
+    jitter_seconds: int = Field(default=60, ge=0, le=3600)
+    run_on_start: bool = True
+    misfire_grace_seconds: int = Field(default=300, ge=1)
+
+
+class StateConfig(_Cfg):
+    """Règle 9 : point de reprise et historique des décisions (SQLite)."""
+
+    seen_retention_days: int = Field(default=14, ge=1, le=365)
+
+
 class PipelineConfig(_Cfg):
     version: int = Field(default=1, ge=1)
     llm: LlmConfig = LlmConfig()
+    scheduler: SchedulerConfig = SchedulerConfig()
+    state: StateConfig = StateConfig()
     collection: CollectionConfig = CollectionConfig()
     normalization: NormalizationConfig = NormalizationConfig()
     dedup: DedupConfig = DedupConfig()
