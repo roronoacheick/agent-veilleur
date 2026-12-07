@@ -7,12 +7,14 @@ Le type ``kind`` est une simple chaîne : chaque collector déclare les ``kind``
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Self
+from typing import Any, Self
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, model_validator
 
 ALL_THEMES = "*"
+# Types de source lus localement (fichier de configuration) : pas d'URL.
+LOCAL_KINDS = frozenset({"calendar"})
 
 
 class SourceConfig(BaseModel):
@@ -28,11 +30,16 @@ class SourceConfig(BaseModel):
     reliability: float = Field(ge=0.0, le=1.0, description="score de fiabilité configurable")
     rate_limit_per_min: int = Field(default=30, ge=1, le=600)
     enabled: bool = True
+    # Réglages propres au collector (ligues suivies, horizon en jours...). Chaque
+    # collector les valide avec son propre modèle Pydantic.
+    params: dict[str, Any] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def _one_url(self) -> Self:
-        if (self.url is None) == (self.url_template is None):
-            raise ValueError("une source doit définir soit 'url', soit 'url_template'")
+        if self.url is not None and self.url_template is not None:
+            raise ValueError("une source définit 'url' ou 'url_template', pas les deux")
+        if self.kind not in LOCAL_KINDS and self.url is None and self.url_template is None:
+            raise ValueError("une source web doit définir 'url' ou 'url_template'")
         if self.url_template is not None and "{query}" not in self.url_template:
             raise ValueError("'url_template' doit contenir le marqueur {query}")
         return self

@@ -18,13 +18,18 @@ def test_project_sources_file_is_valid() -> None:
 
 def test_rugby_feed_is_ready_before_the_theme_exists() -> None:
     sources = load_sources(ROOT / "config" / "sources.yaml")
-    assert [s.id for s in sources.enabled_for("rugby")] == ["lequipe-rugby"]
+    assert [s.id for s in sources.enabled_for("rugby")] == [
+        "lequipe-rugby",
+        "calendrier-editorial",  # sources transverses (« * »)
+        "wikipedia-tendances-fr",
+    ]
 
 
 def test_sources_rejected_after_robots_review_are_disabled() -> None:
     sources = {s.id: s for s in load_sources(ROOT / "config" / "sources.yaml").sources}
     assert not sources["rmc-football"].enabled
     assert not sources["google-news-entities"].enabled
+    assert not sources["reddit-soccer"].enabled
 
 
 def _source(**overrides: object) -> dict[str, object]:

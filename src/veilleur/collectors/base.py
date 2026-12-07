@@ -34,6 +34,7 @@ class CollectResult:
     errors: list[str] = field(default_factory=list)
     requests: int = 0
     not_modified: int = 0
+    skipped: str | None = None  # source volontairement ignorée (ex. clé d'API absente)
 
 
 class Collector(ABC):

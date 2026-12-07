@@ -169,8 +169,17 @@ def llm_summary(stats: LlmStats | None) -> dict[str, object] | None:
 
 
 def opportunity_key(candidate: Candidate) -> str:
-    """Clé d'idempotence d'une opportunité : thématique + URL canonique."""
-    return idempotency_key(candidate.theme.slug, candidate.cluster.representative.canonical_url)
+    """Clé d'idempotence d'une opportunité : thématique + URL canonique (+ date d'événement).
+
+    La date distingue les occurrences d'un événement récurrent (journée mondiale
+    annuelle) qui partagent la même page source. Pas de clé « date + entités » seule :
+    deux matchs de Ligue 1 le même jour ne citent parfois que « Ligue 1 ».
+    """
+    cluster = candidate.cluster
+    parts = [candidate.theme.slug, cluster.representative.canonical_url]
+    if cluster.event_date is not None:
+        parts.append(cluster.event_date.isoformat())
+    return idempotency_key(*parts)
 
 
 class Pipeline:
@@ -328,6 +337,7 @@ class Pipeline:
                 kind=source.kind,
                 reliability=source.reliability,
                 items=len(result.items),
+                skipped=result.skipped,
                 denied=[{"url": u, "reason": r} for u, r in result.denied],
                 errors=result.errors,
             )
@@ -702,7 +712,7 @@ def build_opportunity(item: ScoredCandidate, now: datetime) -> OpportunityCreate
         title=truncate(rep.title, 200),
         summary=truncate(summary, 1000),
         entity_ids=sorted({e.id for e in candidate.entities}),
-        event_date=None,  # jamais devinée : viendra des sources structurées (étape 5)
+        event_date=candidate.cluster.event_date,  # fait issu d'une source structurée, jamais deviné
         sources=[
             SourceRef(
                 url=a.url,

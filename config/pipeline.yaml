@@ -41,6 +41,7 @@ prefilter:
 scoring:
   weights: {relevance: 0.35, freshness: 0.25, virality: 0.20, reliability: 0.20}
   freshness_half_life_hours: 24
+  event_half_life_days: 3         # événement à venir : J-0 = 100, J-3 = 50, J-6 = 25
   multi_source_bonus: 10          # points de fiabilité par source indépendante en plus
   multi_source_bonus_max: 20
   min_total: 40                   # en dessous, l'opportunité n'est pas enregistrée

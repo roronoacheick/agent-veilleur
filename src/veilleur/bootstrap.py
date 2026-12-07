@@ -6,14 +6,27 @@ import os
 from dataclasses import dataclass
 
 import httpx
+from pydantic import SecretStr
 
 from veilleur.api_client import ApiClient
-from veilleur.collectors import CollectorRegistry, PoliteFetcher, RssCollector
+from veilleur.collectors import (
+    CalendarCollector,
+    CollectorRegistry,
+    FootballDataCollector,
+    PoliteFetcher,
+    RssCollector,
+    TheSportsDbCollector,
+    WikipediaTopCollector,
+)
 from veilleur.config import Settings, load_pipeline_config, load_sources
 from veilleur.llm import AssessmentCache, FakeProvider, LlmProvider, LlmScorer, build_provider
 from veilleur.pipeline import Pipeline
 from veilleur.runtime import FileJournal, Journal, StateStore
 from veilleur.security import InjectionDetector, load_security_config
+
+
+def _secret(value: SecretStr | None) -> str | None:
+    return value.get_secret_value() if value is not None else None
 
 
 @dataclass
@@ -54,7 +67,11 @@ def build_agent(
                 fetcher,
                 max_items=config.collection.max_items_per_source,
                 max_queries=config.collection.max_queries_per_source,
-            )
+            ),
+            CalendarCollector(settings.config_dir),
+            TheSportsDbCollector(fetcher, _secret(settings.thesportsdb_api_key)),
+            FootballDataCollector(fetcher, _secret(settings.football_data_api_key)),
+            WikipediaTopCollector(fetcher),
         ]
     )
 
@@ -74,7 +91,7 @@ def build_agent(
     scorer = LlmScorer(llm_provider, config.llm, cache)
 
     # Règle 7 : journal de confiance ; les clés connues sont masquées par précaution.
-    secrets = [settings.api_key.get_secret_value(), os.getenv("ANTHROPIC_API_KEY", "")]
+    secrets = [*settings.secret_values(), os.getenv("ANTHROPIC_API_KEY", "")]
     journal = journal or FileJournal(
         settings.logs_dir, secrets=secrets, mirror_to_log=mirror_journal_to_log
     )

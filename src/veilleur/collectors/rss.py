@@ -40,6 +40,8 @@ class RssCollector(Collector):
                 self._collect_feed(url, source, entity, result)
                 if result.denied:  # même domaine : inutile d'insister
                     break
+        else:
+            result.errors.append(f"source {source.id} : 'url' ou 'url_template' manquant")
         return result
 
     def _collect_feed(

@@ -34,8 +34,9 @@ pytest                   # lance les tests
 ## Le pipeline en bref
 
 ```
-collecte (RSS, robots.txt + refus des agents IA respectés)
-  → normalisation (URL canonique, HTML nettoyé, extrait ≤ 400 car., fraîcheur ≤ 72 h)
+collecte (RSS, calendrier, API sportives, tendances ; robots.txt et refus des IA respectés)
+  → normalisation (URL canonique, HTML nettoyé, extrait ≤ 400 car., fraîcheur ≤ 72 h,
+    événements passés écartés)
   → dédoublonnage (URL canonique + similarité de titres ; les doublons deviennent des confirmations)
   → quarantaine (détection heuristique de prompt injection, jamais envoyé au LLM)
   → pré-filtrage (seuls les articles citant une entité suivie continuent)
@@ -47,6 +48,30 @@ collecte (RSS, robots.txt + refus des agents IA respectés)
 Sur les flux réels, le pré-filtrage écarte environ 70 % des articles avant toute étape coûteuse.
 Tous les seuils et mots-clés sont dans [`config/pipeline.yaml`](config/pipeline.yaml), les
 sources dans [`config/sources.yaml`](config/sources.yaml).
+
+## Sources
+
+Toutes les sources sont déclarées dans [`config/sources.yaml`](config/sources.yaml). Ajouter une
+source ou une discipline revient à ajouter une entrée, sans toucher au code.
+
+| Type | Source | Ce qu'elle apporte |
+|---|---|---|
+| `rss` | L'Équipe (foot, basket, rugby), BBC Sport | Actualité chaude |
+| `calendar` | [`config/calendar.yaml`](config/calendar.yaml) | Journées thématiques et anniversaires, chacun avec sa source |
+| `thesportsdb` | TheSportsDB (clé de test publique) | Matchs à venir avec leur **vraie date** |
+| `football_data` | football-data.org (clé gratuite à fournir) | Calendrier officiel plus complet |
+| `wikipedia_top` | Pages Wikipédia les plus vues la veille | Tendances mesurées (audience réelle) |
+
+Les données structurées sont des **faits** : la date d'un match, un nombre de pages vues. Elles
+sont validées par un schéma Pydantic, comme tout contenu externe. La date de l'événement
+(`event_date`) n'est jamais devinée : elle vient toujours d'une de ces sources. Plus l'événement est
+proche, plus il est jugé « frais ».
+
+**Collecte responsable.** Le robots.txt est relu à chaque run, et les signaux `Content-Signal`
+sont respectés : `ai-input=no` interdit la collecte, `ai-input=yes` l'autorise explicitement.
+Trois sources ont été écartées après vérification. RMC Sport refuse les assistants IA. Google News
+interdit `/rss`. Reddit interdit toute collecte (`Disallow: /`) et a été remplacé par les tendances
+Wikipédia.
 
 ## Sécurité et LLM
 
@@ -89,7 +114,7 @@ sources dans [`config/sources.yaml`](config/sources.yaml).
 - [x] Étape 2 : collector RSS, pipeline (normalisation, dédoublonnage, pré-filtrage)
 - [x] Étape 3 : scoring LLM et sécurité (prompt injection, fiabilité des sources)
 - [x] Étape 4 : logs de confiance, reprise après crash, planificateur
-- [ ] Étape 5 : autres collectors
+- [x] Étape 5 : autres collectors
 - [ ] Étape 6 : dashboard
 - [ ] Étape 7 : Docker et documentation
 - [ ] Étape 8 : finitions

@@ -1,0 +1,34 @@
+# Calendrier éditorial : temps forts connus à l'avance (journées thématiques,
+# anniversaires de clubs, cérémonies...). Lu par le collector « calendar ».
+#
+# Règle 4 : chaque entrée cite une source vérifiable (source_url). Pas de source,
+# pas d'événement. Les dates ci-dessous ont été vérifiées sur la page citée.
+#
+# - date        : événement ponctuel (AAAA-MM-JJ)
+# - month_day   : événement annuel (MM-JJ)
+# - type        : highlight_day | anniversary | scheduled_event | ...
+# - themes      : thématiques concernées (slugs en base) ; ignoré si inactive
+version: 1
+
+events:
+  - id: journee-mondiale-football
+    title: Journée mondiale du football
+    description: >-
+      Journée proclamée par l'Assemblée générale des Nations unies pour célébrer le
+      football comme vecteur de paix, de développement et d'inclusion.
+    month_day: "05-25"
+    type: highlight_day
+    themes: [football]
+    source_url: https://www.un.org/en/observances/football-day
+    publisher: Nations unies
+
+  - id: journee-sport-developpement-paix
+    title: Journée internationale du sport au service du développement et de la paix
+    description: >-
+      Journée des Nations unies qui met en avant le rôle du sport dans le
+      développement, l'éducation et la paix.
+    month_day: "04-06"
+    type: highlight_day
+    themes: [football, basketball, rugby]
+    source_url: https://www.un.org/en/observances/sport-day
+    publisher: Nations unies
