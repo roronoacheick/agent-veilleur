@@ -15,10 +15,13 @@
   tick(); setInterval(tick, 1000);
 
   // ─── Rafraîchissement des panneaux ───
-  const refresh = (...ids) => ids.forEach((id) => {
-    const el = document.getElementById(id);
-    if (el) htmx.trigger(el, "refresh");
-  });
+  const refresh = (...ids) => {
+    ids.forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) htmx.trigger(el, "refresh");
+    });
+    if (ids.includes("feed") && window.veilleurField) window.veilleurField.refresh();
+  };
   document.body.addEventListener("themes-changed", () => refresh("kpis", "feed"));
 
   // ─── Journal en direct ───

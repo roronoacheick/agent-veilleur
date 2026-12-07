@@ -29,6 +29,12 @@
   <link rel="stylesheet" href="/static/dashboard.css">
   <script src="https://unpkg.com/htmx.org@2.0.4/dist/htmx.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+  <script type="importmap">
+    {"imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+    }}
+  </script>
 </head>
 <body class="h-full bg-night text-slate-100 font-sans antialiased">
   <div class="scanlines pointer-events-none fixed inset-0 z-0"></div>
@@ -79,6 +85,28 @@
     <section id="kpis" hx-get="/partials/kpis" hx-trigger="load, refresh, every 60s" aria-label="Indicateurs clés">
       <div class="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
         {% for _ in range(6) %}<div class="skeleton h-[104px]"></div>{% endfor %}
+      </div>
+    </section>
+
+    <!-- ─── Terrain 3D ─── -->
+    <section class="panel" aria-labelledby="field-title">
+      <header class="panel-head">
+        <h2 id="field-title" class="panel-title"><span class="tag">00</span> Le terrain</h2>
+        <span class="panel-hint">hauteur = score · couleur = famille · forme = type · rouge = sensible · clic = source</span>
+      </header>
+      <div id="field" class="field-stage relative h-[440px] md:h-[520px]">
+        <p id="field-caption" class="pointer-events-none absolute left-4 top-3 z-10 font-mono text-[11px] uppercase tracking-[0.2em] text-pitch"></p>
+        <ul id="field-legend" class="pointer-events-none absolute bottom-3 left-4 z-10 grid grid-cols-2 gap-x-4 gap-y-1 font-mono text-[10px] text-slate-300 sm:grid-cols-4" aria-label="Légende du terrain"></ul>
+        <div id="field-tip" class="field-tip pointer-events-none absolute left-0 top-0 z-20 w-72" hidden>
+          <div class="flex items-start justify-between gap-3">
+            <div data-tip="type" class="font-mono text-[10px] uppercase tracking-widest text-muted"></div>
+            <div data-tip="score" class="font-display text-2xl font-bold leading-none tabular-nums"></div>
+          </div>
+          <p data-tip="title" class="mt-1 text-sm font-semibold text-white"></p>
+          <p data-tip="why" class="mt-1 text-xs text-slate-300"></p>
+          <p data-tip="sensitive" class="mt-1 text-xs text-alarm"></p>
+          <p data-tip="source" class="mt-2 font-mono text-[10px] uppercase tracking-wider text-signal"></p>
+        </div>
       </div>
     </section>
 
@@ -204,5 +232,6 @@
   </main>
 
   <script src="/static/dashboard.js"></script>
+  <script type="module" src="/static/field.js"></script>
 </body>
 </html>

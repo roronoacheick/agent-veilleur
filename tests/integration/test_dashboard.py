@@ -175,6 +175,34 @@ def test_costs_endpoint_feeds_the_charts(client: TestClient) -> None:
     assert point["saved_tokens"] == 46000
 
 
+def test_field_endpoint_follows_feed_filters(
+    client: TestClient, api: ApiClient, make_opportunity: Callable[..., OpportunityCreate]
+) -> None:
+    api.create_opportunity(make_opportunity(title="<b>Classique</b> PSG – OM dimanche soir"))
+    api.create_opportunity(
+        make_opportunity(
+            title="Décès d'un ancien gardien du club",
+            type="hot_news",
+            sensitive=True,
+            sensitive_reason="décès",
+        )
+    )
+    everything = client.get("/api/field").json()
+    assert everything["surface"] == "all"
+    assert {i["type"] for i in everything["items"]} == {"scheduled_event", "hot_news"}
+    item = next(i for i in everything["items"] if i["sensitive"])
+    assert item["sensitive_reason"] == "décès"
+    assert item["theme"] == "football"
+    assert item["url"].startswith("https://")
+    # Données brutes : l'échappement se fait à l'affichage (textContent), pas ici.
+    assert any(i["title"].startswith("<b>") for i in everything["items"])
+
+    football = client.get("/api/field", params={"theme": "football", "sensitive": "hide"}).json()
+    assert football["surface"] == "football"
+    assert [i["sensitive"] for i in football["items"]] == [False]
+    assert client.get("/api/field", params={"theme": "curling"}).json()["items"] == []
+
+
 # ─── Actions humaines ───
 
 
