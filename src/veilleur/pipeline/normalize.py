@@ -8,7 +8,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from veilleur.config.pipeline import NormalizationConfig
 from veilleur.domain.articles import Article, RawItem, Rejection
-from veilleur.pipeline.text import fold, strip_html, truncate
+from veilleur.text import fold, strip_html, truncate
 
 # Paramètres de suivi marketing : ils ne changent pas le contenu de la page.
 _TRACKING_PREFIXES = ("utm_", "at_", "ns_", "mc_", "pk_", "xtor")
