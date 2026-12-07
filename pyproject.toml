@@ -16,6 +16,8 @@ dependencies = [
     "pydantic>=2.8",
     "pydantic-settings>=2.4",
     "pyyaml>=6.0",
+    "feedparser>=6.0",
+    "rapidfuzz>=3.9",
 ]
 
 [project.optional-dependencies]

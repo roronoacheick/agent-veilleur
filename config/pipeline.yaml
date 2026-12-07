@@ -1,0 +1,78 @@
+# Réglages du pipeline : collecte → normalisation → dédoublonnage → pré-filtrage → scoring.
+# Tout est ajustable ici, sans toucher au code.
+version: 1
+
+collection:
+  max_items_per_source: 50        # on ne lit que les N items les plus récents d'un flux
+  max_queries_per_source: 10      # sources "rss_search" : nb max d'entités interrogées par run
+  max_response_bytes: 2000000
+  timeout_s: 10
+  robots_ttl_hours: 24
+  # Respect des refus explicites des éditeurs envers les agents IA : si robots.txt
+  # interdit le chemin à l'un de ces agents, la source est rejetée même si notre
+  # user-agent n'est pas nommé.
+  respect_ai_optout: true
+  ai_user_agents:
+    - GPTBot
+    - ChatGPT-User
+    - OAI-SearchBot
+    - ClaudeBot
+    - Claude-User
+    - Claude-Web
+    - Claude-SearchBot
+    - anthropic-ai
+    - PerplexityBot
+    - Perplexity-User
+    - Google-Extended
+    - CCBot
+    - MistralAI-User
+
+normalization:
+  max_age_hours: 72               # au-delà, l'actu n'est plus « fraîche »
+  max_future_minutes: 60          # tolérance d'horloge sur les dates de publication
+  max_excerpt_chars: 400          # extrait envoyé en aval (jamais l'article complet)
+
+dedup:
+  title_similarity: 88            # 0..100, similarité de titres (rapidfuzz token_sort_ratio)
+
+prefilter:
+  min_entity_matches: 1           # un candidat doit citer au moins une entité suivie
+
+scoring:
+  weights: {relevance: 0.35, freshness: 0.25, virality: 0.20, reliability: 0.20}
+  freshness_half_life_hours: 24
+  multi_source_bonus: 10          # points de fiabilité par source indépendante en plus
+  multi_source_bonus_max: 20
+  min_total: 40                   # en dessous, l'opportunité n'est pas enregistrée
+
+classification:
+  # Mots-clés (préfixes, insensibles à la casse et aux accents) par famille d'accroche.
+  # Ordre = priorité en cas d'égalité ; à défaut : hot_news.
+  type_keywords:
+    highlight_day: [journee mondiale, journee internationale, journee du sport, coupe du monde,
+                    jeux olympiques, world cup, olympic]
+    anniversary: [anniversaire, centenaire, ans apres, years ago, anniversary, jubile]
+    scheduled_event: [affiche, choc, derby, classique, finale, demi-finale, tirage au sort,
+                      journee de, programme, ceremonie, ballon d'or, mercato ouvre,
+                      fixture, draw, preview, kick-off, final]
+    human_story: [solidaire, solidarite, association, parcours, temoignage, engagement, hommage,
+                  benevole, charity, inspiring]
+    # Pas de « mème » (se confond avec « même ») ni « buzz » seul (préfixe de « buzzer »).
+    trend: [viral, fait le buzz, font le buzz, hashtag, reseaux sociaux, trending, tiktok]
+  default_type: hot_news
+
+  # Sujets sensibles : on ne « newsjacke » pas un drame. Flag + raison lisible.
+  sensitive:
+    - reason: décès
+      keywords: [deces, decede, meurt, mort de, mort d', deuil, died, death, passed away]
+    - reason: blessure grave
+      keywords: [rupture, ligaments croises, blessure grave, gravement blesse, saison terminee,
+                 out for the season, serious injury]
+    - reason: violence
+      keywords: [violence, agression, agresse, bagarre, attaque, assault, hooligan]
+    - reason: discrimination
+      keywords: [racisme, raciste, homophob, antisemit, discrimination, racist]
+    - reason: affaire judiciaire
+      keywords: [garde a vue, condamne, proces, mis en examen, plainte, arrested, charged]
+    - reason: problème de santé
+      keywords: [malaise, arret cardiaque, hospitalise, cardiac arrest]
