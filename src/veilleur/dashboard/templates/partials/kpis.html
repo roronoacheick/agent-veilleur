@@ -1,0 +1,28 @@
+{% set tiles = [
+  ("Opportunités 24 h", o.opportunities_24h, "#b6ff3b", "détectées et sourcées"),
+  ("Sujets sensibles", o.sensitive_24h, "#ff4d5e", "à traiter avec soin"),
+  ("Questions ouvertes", o.open_questions, "#38e1ff", "attendent un humain"),
+  ("Runs 24 h", o.runs_24h, "#8a96ab", (RUN_LABELS.get(o.last_run.status, o.last_run.status) ~ " · " ~ (o.last_run.started_at | ago)) if o.last_run else "aucun run"),
+  ("Coût LLM 24 h", "%.4f $" | format(o.cost_24h), "#ffb020", "%d tokens" | format(o.tokens_24h)),
+  ("Tokens économisés", ("%d %%" | format(o.savings_ratio * 100)) if o.savings_ratio is not none else "—", "#b6ff3b", "vs envoi brut des articles"),
+] %}
+{% if not o.api_ok %}
+<div role="alert" class="mb-3 flex items-center gap-3 rounded-lg border border-amber/40 bg-amber/10 px-4 py-2 text-sm text-amber">
+  <span aria-hidden="true">▲</span><strong class="font-semibold">API injoignable</strong>
+  <span class="text-amber/80">les panneaux issus de l'API sont vides ; l'historique local reste disponible.</span>
+</div>
+{% endif %}
+<div class="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
+  {% for label, value, accent, sub in tiles %}
+  <div class="score-tile" style="--accent: {{ accent }}">
+    <div class="font-mono text-[10px] uppercase tracking-[0.2em] text-muted">{{ label }}</div>
+    <div class="digits mt-2">{{ value }}</div>
+    <div class="mt-1 truncate text-xs text-muted">{{ sub }}</div>
+  </div>
+  {% endfor %}
+</div>
+<div class="mt-2 flex flex-wrap gap-x-6 gap-y-1 px-1 font-mono text-[11px] uppercase tracking-widest text-muted">
+  <span><span class="text-slate-200">{{ o.themes_active }}</span> discipline(s) active(s)</span>
+  <span><span class="text-slate-200">{{ o.entities_active }}</span> entité(s) suivie(s)</span>
+  <span><span class="text-alarm">{{ o.quarantined_24h }}</span> article(s) en quarantaine (24 h)</span>
+</div>

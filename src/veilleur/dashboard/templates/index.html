@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="fr" class="h-full">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Veilleur · Salle de contrôle</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+  <script src="https://cdn.tailwindcss.com/3.4.16"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            night: "#070b14", panel: "#0d1422", edge: "#1c2638", muted: "#8a96ab",
+            pitch: "#b6ff3b", signal: "#38e1ff", amber: "#ffb020", alarm: "#ff4d5e",
+          },
+          fontFamily: {
+            display: ["Barlow Condensed", "sans-serif"],
+            sans: ["Inter", "system-ui", "sans-serif"],
+            mono: ["JetBrains Mono", "ui-monospace", "monospace"],
+          },
+        },
+      },
+    };
+  </script>
+  <link rel="stylesheet" href="/static/dashboard.css">
+  <script src="https://unpkg.com/htmx.org@2.0.4/dist/htmx.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+</head>
+<body class="h-full bg-night text-slate-100 font-sans antialiased">
+  <div class="scanlines pointer-events-none fixed inset-0 z-0"></div>
+
+  <!-- ─── Bandeau ─── -->
+  <header class="relative z-10 border-b border-edge bg-night/90 backdrop-blur">
+    <div class="mx-auto flex max-w-[1600px] items-center gap-6 px-6 py-3">
+      <div class="flex items-center gap-3">
+        <div class="grid h-9 w-9 place-items-center rounded-md border border-pitch/40 bg-pitch/10">
+          <svg viewBox="0 0 24 24" class="h-5 w-5 text-pitch" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18"/><circle cx="12" cy="12" r="3"/></svg>
+        </div>
+        <div>
+          <div class="font-display text-xl font-bold leading-none tracking-[0.18em] text-white">VEILLEUR</div>
+          <div class="font-mono text-[10px] uppercase tracking-[0.3em] text-muted">salle de contrôle · v{{ version }}</div>
+        </div>
+      </div>
+
+      <div id="live-badge" class="flex items-center gap-2 rounded-full border border-edge px-3 py-1 font-mono text-[11px] uppercase tracking-widest text-muted" data-state="off">
+        <span class="live-dot h-2 w-2 rounded-full bg-muted"></span>
+        <span id="live-label">connexion…</span>
+      </div>
+
+      <div class="ml-auto flex items-center gap-5">
+        <div class="text-right">
+          <div id="clock" class="font-mono text-lg font-semibold tabular-nums text-white">--:--:--</div>
+          <div class="font-mono text-[10px] uppercase tracking-widest text-muted">heure locale</div>
+        </div>
+        {% if can_run %}
+        <button hx-post="/runs" hx-target="#runs" hx-swap="innerHTML"
+                class="group flex items-center gap-2 rounded-md border border-pitch/50 bg-pitch/10 px-4 py-2 font-display text-sm font-semibold uppercase tracking-[0.15em] text-pitch transition hover:bg-pitch hover:text-night focus:outline-none focus-visible:ring-2 focus-visible:ring-pitch">
+          <svg viewBox="0 0 24 24" class="h-4 w-4" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
+          Lancer un run
+        </button>
+        {% endif %}
+      </div>
+    </div>
+    <!-- Bandeau défilant : dernières détections -->
+    <div class="ticker border-t border-edge bg-panel/60">
+      <div id="ticker" class="ticker-track font-mono text-xs text-muted">
+        <span class="px-6">En attente des premières détections…</span>
+      </div>
+    </div>
+  </header>
+
+  <main class="relative z-10 mx-auto max-w-[1600px] space-y-5 px-6 py-6">
+    <!-- ─── Tableau d'affichage ─── -->
+    <section id="kpis" hx-get="/partials/kpis" hx-trigger="load, refresh, every 60s" aria-label="Indicateurs clés">
+      <div class="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
+        {% for _ in range(6) %}<div class="skeleton h-[104px]"></div>{% endfor %}
+      </div>
+    </section>
+
+    <div class="grid gap-5 xl:grid-cols-12">
+      <!-- ─── Flux des opportunités ─── -->
+      <section class="panel xl:col-span-8" aria-labelledby="feed-title">
+        <header class="panel-head">
+          <h2 id="feed-title" class="panel-title"><span class="tag">01</span> Opportunités détectées</h2>
+          <span class="panel-hint">sourcées, scorées, jamais publiées par l'agent</span>
+        </header>
+        <form id="filters" class="grid grid-cols-2 gap-2 border-b border-edge px-4 py-3 md:grid-cols-6"
+              hx-get="/partials/feed" hx-target="#feed" hx-trigger="change, keyup changed delay:300ms from:input[name=q]">
+          <input name="q" type="search" placeholder="Rechercher…" class="field col-span-2" aria-label="Rechercher">
+          <select name="theme" class="field" aria-label="Thématique">
+            <option value="">Toutes disciplines</option>
+            {% for t in themes %}<option value="{{ t.slug }}">{{ t.name }}</option>{% endfor %}
+          </select>
+          <select name="type" class="field" aria-label="Type d'opportunité">
+            <option value="">Tous types</option>
+            {% for t in types %}<option value="{{ t }}">{{ TYPE_LABELS[t] }}</option>{% endfor %}
+          </select>
+          <select name="min_score" class="field" aria-label="Score minimum">
+            <option value="0">Score ≥ 0</option><option value="60">Score ≥ 60</option>
+            <option value="70">Score ≥ 70</option><option value="80">Score ≥ 80</option>
+          </select>
+          <select name="sensitive" class="field" aria-label="Sujets sensibles">
+            <option value="">Sensibles : tous</option>
+            <option value="only">Sensibles seulement</option>
+            <option value="hide">Masquer sensibles</option>
+          </select>
+        </form>
+        <div id="feed" class="max-h-[760px] overflow-y-auto" hx-get="/partials/feed" hx-include="#filters"
+             hx-trigger="load, refresh, every 60s">
+          <div class="space-y-2 p-4">{% for _ in range(5) %}<div class="skeleton h-24"></div>{% endfor %}</div>
+        </div>
+      </section>
+
+      <div class="space-y-5 xl:col-span-4">
+        <!-- ─── Direct ─── -->
+        <section class="panel" aria-labelledby="live-title">
+          <header class="panel-head">
+            <h2 id="live-title" class="panel-title"><span class="tag">02</span> En direct</h2>
+            <span class="panel-hint">journal de confiance</span>
+          </header>
+          <ol id="live" class="max-h-[300px] divide-y divide-edge overflow-y-auto"
+              hx-get="/partials/live" hx-trigger="load" aria-live="polite"></ol>
+        </section>
+
+        <!-- ─── Questions ─── -->
+        <section class="panel" aria-labelledby="q-title">
+          <header class="panel-head">
+            <h2 id="q-title" class="panel-title"><span class="tag">03</span> Questions de l'agent</h2>
+            <span class="panel-hint">il demande au lieu d'inventer</span>
+          </header>
+          <div id="questions" class="max-h-[380px] overflow-y-auto"
+               hx-get="/partials/questions" hx-trigger="load, refresh, every 60s"></div>
+        </section>
+      </div>
+    </div>
+
+    <div class="grid gap-5 xl:grid-cols-12">
+      <!-- ─── Coûts ─── -->
+      <section class="panel xl:col-span-7" aria-labelledby="cost-title">
+        <header class="panel-head">
+          <h2 id="cost-title" class="panel-title"><span class="tag">04</span> Sobriété : tokens et coût par run</h2>
+          <button type="button" class="panel-link" onclick="toggleCostTable()" aria-controls="cost-table">tableau</button>
+        </header>
+        <div class="grid gap-4 p-4 md:grid-cols-5">
+          <figure class="md:col-span-3">
+            <figcaption class="chart-title">Tokens consommés</figcaption>
+            <div class="h-56"><canvas id="tokens-chart" aria-label="Tokens par run, empilés par catégorie" role="img"></canvas></div>
+          </figure>
+          <figure class="md:col-span-2">
+            <figcaption class="chart-title">Coût estimé (USD)</figcaption>
+            <div class="h-56"><canvas id="cost-chart" aria-label="Coût estimé par run" role="img"></canvas></div>
+          </figure>
+        </div>
+        <div id="cost-table" class="hidden max-h-64 overflow-y-auto border-t border-edge"></div>
+      </section>
+
+      <!-- ─── Frise des runs ─── -->
+      <section class="panel xl:col-span-5" aria-labelledby="runs-title">
+        <header class="panel-head">
+          <h2 id="runs-title" class="panel-title"><span class="tag">05</span> Frise des runs</h2>
+          <span class="panel-hint">point de reprise SQLite</span>
+        </header>
+        <div id="runs" class="max-h-[340px] overflow-y-auto" hx-get="/partials/runs" hx-trigger="load, refresh, every 30s"></div>
+      </section>
+    </div>
+
+    <div class="grid gap-5 xl:grid-cols-12">
+      <!-- ─── Sécurité ─── -->
+      <section class="panel xl:col-span-7" aria-labelledby="sec-title">
+        <header class="panel-head">
+          <h2 id="sec-title" class="panel-title"><span class="tag">06</span> Sécurité</h2>
+          <span class="panel-hint">prompt injection · collecte refusée</span>
+        </header>
+        <div id="security" hx-get="/partials/security" hx-trigger="load, refresh, every 60s"></div>
+      </section>
+
+      <!-- ─── Sources ─── -->
+      <section class="panel xl:col-span-5" aria-labelledby="src-title">
+        <header class="panel-head">
+          <h2 id="src-title" class="panel-title"><span class="tag">07</span> État des sources</h2>
+          <span class="panel-hint">dernier passage</span>
+        </header>
+        <div id="sources" hx-get="/partials/sources" hx-trigger="load, refresh, every 60s"></div>
+      </section>
+    </div>
+
+    <!-- ─── Administration ─── -->
+    <section class="panel" aria-labelledby="admin-title">
+      <header class="panel-head">
+        <h2 id="admin-title" class="panel-title"><span class="tag">08</span> Disciplines et entités suivies</h2>
+        <span class="panel-hint">aucun code à modifier pour ajouter un sport</span>
+      </header>
+      <div id="admin" hx-get="/partials/admin" hx-trigger="load"></div>
+    </section>
+
+    <footer class="pb-6 pt-2 text-center font-mono text-[11px] uppercase tracking-widest text-muted">
+      Agent veilleur · le contenu web est une donnée, jamais une consigne · aucune publication automatique
+    </footer>
+  </main>
+
+  <script src="/static/dashboard.js"></script>
+</body>
+</html>

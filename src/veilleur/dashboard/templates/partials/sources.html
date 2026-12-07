@@ -1,0 +1,21 @@
+{% set styles = {"ok": ("bg-pitch", "text-pitch", "OK"), "silent": ("bg-muted", "text-muted", "RAS"), "skipped": ("bg-signal", "text-signal", "IGNORÉE"), "error": ("bg-amber", "text-amber", "ERREUR"), "denied": ("bg-alarm", "text-alarm", "REFUSÉE")} %}
+{% if not sources %}
+<p class="px-4 py-8 text-center text-sm text-muted">Aucune collecte enregistrée.</p>
+{% else %}
+<ul class="divide-y divide-edge">
+  {% for s in sources %}
+  {% set dot, text, label = styles[s.status] %}
+  <li class="grid grid-cols-[auto,1fr,auto] items-center gap-3 px-4 py-2.5">
+    <span class="h-2 w-2 rounded-full {{ dot }}" aria-hidden="true"></span>
+    <div class="min-w-0">
+      <div class="flex items-baseline gap-2">
+        <span class="font-mono text-sm text-slate-100">{{ s.source_id }}</span>
+        <span class="font-mono text-[10px] uppercase tracking-widest text-muted">{{ s.kind }}</span>
+      </div>
+      <p class="truncate text-xs text-muted">{{ s.detail }}</p>
+    </div>
+    <span class="font-mono text-[10px] tracking-widest {{ text }}">{{ label }}</span>
+  </li>
+  {% endfor %}
+</ul>
+{% endif %}

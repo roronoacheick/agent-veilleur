@@ -1,0 +1,23 @@
+{% if not questions %}
+<p class="px-4 py-8 text-center text-sm text-muted">Aucune question : rien d'ambigu pour l'instant.</p>
+{% else %}
+<ul class="divide-y divide-edge">
+  {% for q in questions %}
+  <li class="px-4 py-3 {{ 'opacity-60' if q.status != 'open' }}">
+    <div class="flex items-center gap-2 font-mono text-[10px] uppercase tracking-widest">
+      <span class="text-signal">? {{ REASON_LABELS.get(q.reason.value, q.reason.value) }}</span>
+      <span class="ml-auto text-muted">{{ q.status }} · {{ q.created_at | ago }}</span>
+    </div>
+    <p class="mt-1 text-sm text-slate-100">{{ q.question }}</p>
+    {% if q.context %}<p class="mt-1 text-xs text-muted">{{ q.context }}</p>{% endif %}
+    {% if q.source_urls %}
+    <div class="mt-1.5 flex flex-wrap gap-x-3 gap-y-1">
+      {% for url in q.source_urls[:3] %}
+      <a href="{{ url }}" target="_blank" rel="noopener noreferrer nofollow" class="font-mono text-[11px] text-signal hover:underline">source {{ loop.index }} ↗</a>
+      {% endfor %}
+    </div>
+    {% endif %}
+  </li>
+  {% endfor %}
+</ul>
+{% endif %}
