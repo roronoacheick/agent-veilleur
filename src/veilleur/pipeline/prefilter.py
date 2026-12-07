@@ -16,7 +16,7 @@ from dataclasses import dataclass
 
 from veilleur.domain.articles import Candidate, Cluster
 from veilleur.domain.models import Entity, Theme
-from veilleur.pipeline.text import fold
+from veilleur.text import fold
 
 
 @dataclass(frozen=True, slots=True)

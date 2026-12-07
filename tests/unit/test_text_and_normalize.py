@@ -7,7 +7,7 @@ import pytest
 from tests.helpers import NOW, pipeline_config
 from veilleur.domain.articles import Article, RawItem, Rejection
 from veilleur.pipeline.normalize import canonicalize_url, normalize
-from veilleur.pipeline.text import KeywordIndex, fold, strip_html, truncate
+from veilleur.text import KeywordIndex, fold, strip_html, truncate
 
 CFG = pipeline_config().normalization
 

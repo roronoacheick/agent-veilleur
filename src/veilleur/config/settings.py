@@ -39,7 +39,8 @@ class Settings(BaseSettings):
         default="AgentVeilleur/0.1 (+https://github.com/roronoacheick/agent-veilleur)",
         min_length=10,
     )
-    llm_provider: str = "fake"
+    llm_provider: str = Field(default="fake", pattern=r"^(fake|anthropic)$")
+    llm_model: str | None = None  # surcharge du modèle défini dans pipeline.yaml
 
     @field_validator("api_base_url")
     @classmethod
@@ -54,6 +55,10 @@ class Settings(BaseSettings):
     @property
     def pipeline_file(self) -> Path:
         return self.config_dir / "pipeline.yaml"
+
+    @property
+    def security_file(self) -> Path:
+        return self.config_dir / "security.yaml"
 
 
 @lru_cache(maxsize=1)

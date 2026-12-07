@@ -40,10 +40,12 @@ def report(pipeline: Pipeline) -> RunReport:
 def test_funnel_filters_before_any_costly_step(report: RunReport) -> None:
     assert report.funnel == {
         "collected": 9,
+        "safe": 9,  # pas de détecteur dans ce pipeline minimal
         "normalized": 7,  # 1 trop ancien, 1 sans date
         "unique": 6,  # le Classique est confirmé par 2 éditeurs
         "candidates": 4,  # tennis et « le nom du sélectionneur » écartés
         "scored": 4,
+        "validated": 4,  # pas de LLM : le score heuristique fait foi
         "written": 4,
     }
     assert report.rejections["normalize: article trop ancien"] == 1

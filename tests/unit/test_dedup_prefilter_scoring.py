@@ -13,7 +13,7 @@ from veilleur.pipeline.dedup import deduplicate
 from veilleur.pipeline.normalize import article_id, canonicalize_url
 from veilleur.pipeline.prefilter import EntityMatcher
 from veilleur.pipeline.scoring import Classifier, HeuristicScorer
-from veilleur.pipeline.text import fold
+from veilleur.text import fold
 
 CFG = pipeline_config()
 FOOT = Theme(id=1, slug="football", name="Football", active=True)
