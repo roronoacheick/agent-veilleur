@@ -1,0 +1,55 @@
+{% if not items %}
+<div class="grid place-items-center gap-2 px-6 py-16 text-center">
+  <div class="font-display text-2xl uppercase tracking-widest text-muted">Aucune opportunité</div>
+  <p class="max-w-sm text-sm text-muted">{% if filters.active %}Aucun résultat pour ces filtres.{% else %}Lancez un run : les opportunités apparaîtront ici en direct.{% endif %}</p>
+</div>
+{% else %}
+<ul class="divide-y divide-edge">
+  {% for o in items %}
+  {% set theme = themes.get(o.theme_id) %}
+  <li class="group grid grid-cols-[auto,1fr] gap-4 px-4 py-4 hover:bg-white/[0.02]">
+    <div class="flex w-14 flex-col items-center">
+      <div class="font-display text-3xl font-bold tabular-nums leading-none {{ 'text-pitch' if o.score.total >= 75 else 'text-white' }}">{{ o.score.total }}</div>
+      <div class="mt-1 font-mono text-[9px] uppercase tracking-widest text-muted">score</div>
+    </div>
+    <div class="min-w-0">
+      <div class="flex flex-wrap items-center gap-2 font-mono text-[10px] uppercase tracking-widest">
+        <span class="rounded border border-signal/40 px-1.5 py-0.5 text-signal">{{ TYPE_LABELS[o.type.value] }}</span>
+        {% if theme %}<span class="text-muted">{{ theme.name }}</span>{% endif %}
+        {% if o.event_date %}<span class="rounded bg-white/5 px-1.5 py-0.5 text-slate-200">📅 {{ o.event_date.strftime('%d/%m/%Y') }}</span>{% endif %}
+        {% if o.sensitive %}<span class="rounded border border-alarm/50 bg-alarm/10 px-1.5 py-0.5 text-alarm">▲ Sensible</span>{% endif %}
+        <span class="ml-auto text-muted">{{ o.detected_at | ago }}</span>
+      </div>
+      <h3 class="mt-1.5 text-[15px] font-semibold leading-snug text-white">{{ o.title }}</h3>
+      <p class="mt-1 line-clamp-2 text-sm text-slate-300">{{ o.summary }}</p>
+      {% if o.sensitive %}<p class="mt-1.5 text-xs text-alarm">Pourquoi sensible : {{ o.sensitive_reason }}</p>{% endif %}
+      <details class="mt-2 text-xs">
+        <summary class="cursor-pointer select-none font-mono uppercase tracking-widest text-muted hover:text-signal">Score justifié · {{ o.sources | length }} source(s)</summary>
+        <div class="mt-2 grid gap-3 rounded-md border border-edge bg-night/60 p-3 md:grid-cols-2">
+          <div class="space-y-1.5">
+            {% for label, value in [("Pertinence", o.score.relevance), ("Fraîcheur", o.score.freshness), ("Viralité", o.score.virality), ("Fiabilité", o.score.reliability)] %}
+            <div class="grid grid-cols-[80px,1fr,28px] items-center gap-2">
+              <span class="text-muted">{{ label }}</span>
+              <div class="meter" role="meter" aria-valuenow="{{ value }}" aria-valuemin="0" aria-valuemax="100" aria-label="{{ label }}"><span style="width: {{ value }}%"></span></div>
+              <span class="text-right font-mono tabular-nums text-slate-200">{{ value }}</span>
+            </div>
+            {% endfor %}
+            <p class="pt-1 text-slate-300">{{ o.score.explanation }}</p>
+          </div>
+          <ul class="space-y-1.5">
+            {% for s in o.sources %}
+            <li class="flex items-start gap-2">
+              <span class="mt-0.5 font-mono text-[10px] text-muted">{{ (s.reliability * 100) | round | int }}</span>
+              <a href="{{ s.url }}" target="_blank" rel="noopener noreferrer nofollow" class="min-w-0 text-signal hover:underline">
+                <span class="text-slate-400">{{ s.publisher }} —</span> <span class="break-words">{{ s.title }}</span>
+              </a>
+            </li>
+            {% endfor %}
+          </ul>
+        </div>
+      </details>
+    </div>
+  </li>
+  {% endfor %}
+</ul>
+{% endif %}

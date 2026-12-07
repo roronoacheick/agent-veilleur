@@ -1,0 +1,55 @@
+{% if error %}
+<div role="alert" class="border-b border-alarm/40 bg-alarm/10 px-4 py-2 text-sm text-alarm">{{ error }}</div>
+{% endif %}
+<div class="grid gap-0 lg:grid-cols-3">
+  <div class="space-y-6 border-b border-edge p-4 lg:border-b-0 lg:border-r">
+    <form hx-post="/admin/themes" hx-target="#admin" class="space-y-2">
+      <div class="chart-title">Ajouter une discipline</div>
+      <input name="name" required maxlength="80" placeholder="Nom (ex. Handball)" class="field" aria-label="Nom de la discipline">
+      <input name="slug" required pattern="[a-z0-9][a-z0-9_-]*" maxlength="64" placeholder="slug (ex. handball)" class="field font-mono" aria-label="Identifiant">
+      <input name="keywords" placeholder="mots-clés, séparés par des virgules" class="field" aria-label="Mots-clés">
+      <button class="btn btn-pitch w-full">Ajouter la discipline</button>
+    </form>
+    <form hx-post="/admin/entities" hx-target="#admin" class="space-y-2">
+      <div class="chart-title">Suivre une entité</div>
+      <select name="theme_id" required class="field" aria-label="Discipline">
+        {% for a in admin %}<option value="{{ a.theme.id }}">{{ a.theme.name }}{% if not a.theme.active %} (inactive){% endif %}</option>{% endfor %}
+      </select>
+      <input name="name" required maxlength="120" placeholder="Nom (ex. Montpellier HB)" class="field" aria-label="Nom de l'entité">
+      <input name="type" required pattern="[a-z0-9][a-z0-9_-]*" placeholder="type : club, player, competition…" class="field font-mono" aria-label="Type d'entité">
+      <input name="aliases" placeholder="alias, séparés par des virgules" class="field" aria-label="Alias">
+      <button class="btn btn-pitch w-full">Suivre</button>
+    </form>
+    <p class="text-xs leading-relaxed text-muted">Une nouvelle discipline est prise en compte au run suivant : ses entités servent au pré-filtrage, et les sources « * » (calendrier, tendances) la couvrent aussitôt. Ses flux dédiés s'ajoutent dans <code class="font-mono text-slate-300">config/sources.yaml</code>.</p>
+  </div>
+  <div class="grid max-h-[560px] content-start items-start gap-4 overflow-y-auto p-4 md:grid-cols-2 lg:col-span-2">
+    {% for a in admin %}
+    <article class="rounded-lg border border-edge bg-night/40 {{ 'opacity-60' if not a.theme.active }}">
+      <header class="flex items-center gap-2 border-b border-edge px-3 py-2">
+        <span class="h-2 w-2 rounded-full {{ 'bg-pitch' if a.theme.active else 'bg-muted' }}"></span>
+        <h3 class="font-display text-base font-semibold uppercase tracking-widest text-white">{{ a.theme.name }}</h3>
+        <span class="font-mono text-[10px] text-muted">{{ a.theme.slug }} · {{ a.entities | selectattr('active') | list | length }} suivie(s)</span>
+        <form hx-post="/admin/themes/{{ a.theme.id }}/toggle" hx-target="#admin" class="ml-auto">
+          <input type="hidden" name="active" value="{{ 'false' if a.theme.active else 'true' }}">
+          <button class="btn !px-2 !py-1 !text-[10px]">{{ 'Désactiver' if a.theme.active else 'Activer' }}</button>
+        </form>
+      </header>
+      <ul class="flex flex-wrap gap-1.5 p-3">
+        {% for e in a.entities %}
+        <li>
+          <form hx-post="/admin/entities/{{ e.id }}/toggle" hx-target="#admin">
+            <input type="hidden" name="active" value="{{ 'false' if e.active else 'true' }}">
+            <button title="{{ e.type }}{% if e.aliases %} · alias : {{ e.aliases | join(', ') }}{% endif %} — cliquer pour {{ 'désactiver' if e.active else 'réactiver' }}"
+                    class="rounded-full border px-2.5 py-1 text-xs transition {{ 'border-edge text-slate-200 hover:border-alarm hover:text-alarm' if e.active else 'border-dashed border-edge text-muted line-through hover:border-pitch hover:text-pitch' }}">
+              {{ e.name }}
+            </button>
+          </form>
+        </li>
+        {% else %}
+        <li class="text-xs text-muted">Aucune entité : ajoutez-en pour activer le pré-filtrage.</li>
+        {% endfor %}
+      </ul>
+    </article>
+    {% endfor %}
+  </div>
+</div>

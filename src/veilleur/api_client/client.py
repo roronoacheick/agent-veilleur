@@ -27,11 +27,15 @@ from veilleur.api_client.errors import (
 from veilleur.config.settings import Settings
 from veilleur.domain.models import (
     Entity,
+    EntityCreate,
+    EntityUpdate,
     Opportunity,
     OpportunityCreate,
     Question,
     QuestionCreate,
     Theme,
+    ThemeCreate,
+    ThemeUpdate,
 )
 
 T = TypeVar("T")
@@ -191,6 +195,27 @@ class ApiClient:
     def create_question(self, question: QuestionCreate) -> WriteResult:
         return self._write("/questions", question)
 
+    # ─── Administration (actions humaines depuis le dashboard) ────
+
+    def _send(self, method: str, path: str, payload: BaseModel, adapter: TypeAdapter[T]) -> T:
+        validated = _revalidate(payload)
+        body = validated.model_dump(mode="json", exclude_unset=method == "PATCH")
+        response = self._request(method, path, json=body)
+        self._raise_for_status(response)
+        return self._parse(response, adapter)
+
+    def create_theme(self, theme: ThemeCreate) -> Theme:
+        return self._send("POST", "/themes", theme, _THEME)
+
+    def update_theme(self, theme_id: int, changes: ThemeUpdate) -> Theme:
+        return self._send("PATCH", f"/themes/{theme_id}", changes, _THEME)
+
+    def create_entity(self, entity: EntityCreate) -> Entity:
+        return self._send("POST", "/entities", entity, _ENTITY)
+
+    def update_entity(self, entity_id: int, changes: EntityUpdate) -> Entity:
+        return self._send("PATCH", f"/entities/{entity_id}", changes, _ENTITY)
+
 
 def _revalidate[M: BaseModel](payload: M) -> M:
     """Revalide un modèle (il a pu être muté ou construit sans validation)."""
@@ -198,6 +223,8 @@ def _revalidate[M: BaseModel](payload: M) -> M:
 
 
 _THEMES = TypeAdapter(list[Theme])
+_THEME = TypeAdapter(Theme)
+_ENTITY = TypeAdapter(Entity)
 _ENTITIES = TypeAdapter(list[Entity])
 _OPPORTUNITIES = TypeAdapter(list[Opportunity])
 _QUESTIONS = TypeAdapter(list[Question])

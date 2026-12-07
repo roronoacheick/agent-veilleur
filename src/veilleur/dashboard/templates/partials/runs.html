@@ -1,0 +1,41 @@
+{% if message %}
+<div class="flex items-center gap-2 border-b border-edge bg-pitch/5 px-4 py-2 font-mono text-[11px] uppercase tracking-widest text-pitch" role="status">
+  {% if busy %}<span class="h-2 w-2 animate-ping rounded-full bg-pitch"></span>{% endif %}{{ message }}
+</div>
+{% endif %}
+{% if not runs %}
+<p class="px-4 py-8 text-center text-sm text-muted">Aucun run enregistré.</p>
+{% else %}
+<ol class="relative px-4 py-3">
+  {% for r in runs %}
+  {% set colors = {"completed": "bg-pitch", "resumed": "bg-amber", "failed": "bg-alarm", "abandoned": "bg-muted", "running": "bg-signal"} %}
+  {% set labels = {"completed": "terminé", "resumed": "repris après crash", "failed": "échec", "abandoned": "abandonné", "running": "en cours"} %}
+  <li class="relative grid grid-cols-[18px,1fr] gap-3 pb-3 last:pb-0">
+    <div class="flex flex-col items-center">
+      <span class="mt-1 h-2.5 w-2.5 rounded-full {{ colors.get(r.status, 'bg-muted') }} {{ 'animate-pulse' if r.status == 'running' }}"></span>
+      {% if not loop.last %}<span class="mt-1 w-px flex-1 bg-edge"></span>{% endif %}
+    </div>
+    <div class="min-w-0">
+      <div class="flex flex-wrap items-baseline gap-x-2 font-mono text-[11px]">
+        <span class="text-slate-200">{{ r.started_at.strftime('%d/%m %H:%M') }}</span>
+        <span class="uppercase tracking-widest text-muted">{{ labels.get(r.status, r.status) }}{% if r.dry_run %} · simulation{% endif %}</span>
+        <span class="ml-auto text-muted">{{ r.run_id }}</span>
+      </div>
+      {% set s = r.summary %}
+      {% if s.funnel %}
+      <div class="mt-1 flex flex-wrap gap-x-3 text-xs text-slate-300">
+        <span>{{ s.funnel.get('collected', 0) }} collectés</span><span class="text-muted">→</span>
+        <span>{{ s.funnel.get('candidates', 0) }} candidats</span><span class="text-muted">→</span>
+        <span class="text-pitch">{{ s.created }} créées</span>
+        {% if s.duplicates %}<span class="text-muted">{{ s.duplicates }} déjà en base</span>{% endif %}
+        {% if s.llm %}<span class="ml-auto font-mono text-amber">{{ "%.5f" | format(s.llm.cost_usd) }} $</span>{% endif %}
+      </div>
+      {% elif s.writes %}
+      <div class="mt-1 text-xs text-amber">Reprise : {{ s.writes.get('created', 0) }} créée(s), {{ s.writes.get('duplicate', 0) }} déjà en base</div>
+      {% endif %}
+      {% if r.error %}<div class="mt-1 truncate text-xs text-alarm">{{ r.error }}</div>{% endif %}
+    </div>
+  </li>
+  {% endfor %}
+</ol>
+{% endif %}

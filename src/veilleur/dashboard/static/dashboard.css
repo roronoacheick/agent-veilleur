@@ -1,0 +1,115 @@
+/* Salle de contrôle : panneaux sombres, accents « pelouse » et tableau d'affichage. */
+:root {
+  --night: #070b14;
+  --panel: #0d1422;
+  --edge: #1c2638;
+  --muted: #8a96ab;
+  --pitch: #b6ff3b;
+  --signal: #38e1ff;
+  --amber: #ffb020;
+  --alarm: #ff4d5e;
+  color-scheme: dark;
+}
+
+body {
+  background:
+    radial-gradient(1200px 600px at 85% -10%, rgba(56, 225, 255, 0.07), transparent 60%),
+    radial-gradient(900px 500px at -10% 10%, rgba(182, 255, 59, 0.05), transparent 60%),
+    var(--night);
+}
+
+.scanlines {
+  background: repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.012) 0 1px, transparent 1px 3px);
+}
+
+.panel {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.02), transparent 120px), var(--panel);
+  border: 1px solid var(--edge);
+  border-radius: 10px;
+  overflow: hidden;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.3), 0 18px 40px -24px rgba(0, 0, 0, 0.8);
+}
+.panel-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 1rem;
+  padding: 0.7rem 1rem; border-bottom: 1px solid var(--edge);
+  background: rgba(255, 255, 255, 0.015);
+}
+.panel-title {
+  display: flex; align-items: center; gap: 0.6rem;
+  font-family: "Barlow Condensed", sans-serif; font-weight: 600; font-size: 1.05rem;
+  letter-spacing: 0.12em; text-transform: uppercase; color: #fff;
+}
+.panel-hint { font-family: "JetBrains Mono", monospace; font-size: 10px; letter-spacing: 0.15em;
+  text-transform: uppercase; color: var(--muted); }
+.panel-link { font-family: "JetBrains Mono", monospace; font-size: 11px; text-transform: uppercase;
+  letter-spacing: 0.15em; color: var(--signal); }
+.panel-link:hover { text-decoration: underline; }
+.tag { font-family: "JetBrains Mono", monospace; font-size: 10px; color: var(--pitch);
+  border: 1px solid rgba(182, 255, 59, 0.35); border-radius: 4px; padding: 1px 5px; letter-spacing: 0.1em; }
+.chart-title { font-family: "JetBrains Mono", monospace; font-size: 11px; color: var(--muted);
+  letter-spacing: 0.12em; text-transform: uppercase; margin-bottom: 0.5rem; }
+
+.field {
+  background: var(--night); border: 1px solid var(--edge); border-radius: 6px; color: #e2e8f0;
+  padding: 0.45rem 0.6rem; font-size: 0.8rem; width: 100%;
+}
+.field:focus { outline: none; border-color: var(--signal); box-shadow: 0 0 0 2px rgba(56, 225, 255, 0.2); }
+.btn {
+  border: 1px solid var(--edge); border-radius: 6px; padding: 0.4rem 0.8rem; font-size: 0.75rem;
+  font-family: "JetBrains Mono", monospace; text-transform: uppercase; letter-spacing: 0.1em;
+  color: #e2e8f0; background: rgba(255, 255, 255, 0.03);
+}
+.btn:hover { border-color: var(--signal); color: var(--signal); }
+.btn-pitch { border-color: rgba(182, 255, 59, 0.5); color: var(--pitch); }
+.btn-pitch:hover { background: var(--pitch); color: var(--night); }
+
+.skeleton {
+  border-radius: 8px; border: 1px solid var(--edge);
+  background: linear-gradient(90deg, var(--panel) 0%, #131c2e 50%, var(--panel) 100%);
+  background-size: 200% 100%; animation: shimmer 1.4s infinite;
+}
+@keyframes shimmer { to { background-position: -200% 0; } }
+
+/* Tableau d'affichage */
+.score-tile {
+  position: relative; border: 1px solid var(--edge); border-radius: 10px; padding: 0.85rem 1rem;
+  background: linear-gradient(160deg, #101a2c, var(--panel));
+  overflow: hidden;
+}
+.score-tile::after {
+  content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 2px;
+  background: var(--accent, var(--pitch)); opacity: 0.8;
+}
+.digits { font-family: "Barlow Condensed", sans-serif; font-weight: 700; font-size: 2.4rem;
+  line-height: 1; font-variant-numeric: tabular-nums; color: #fff; letter-spacing: 0.02em; }
+
+/* Barres de score dans les cartes */
+.meter { height: 4px; border-radius: 4px; background: #1a2436; overflow: hidden; }
+.meter > span { display: block; height: 100%; border-radius: 4px; background: var(--signal); }
+
+/* Pastille « en direct » */
+#live-badge[data-state="on"] { color: var(--pitch); border-color: rgba(182, 255, 59, 0.4); }
+#live-badge[data-state="on"] .live-dot { background: var(--pitch); box-shadow: 0 0 0 0 rgba(182, 255, 59, 0.7);
+  animation: pulse 1.6s infinite; }
+#live-badge[data-state="err"] { color: var(--amber); border-color: rgba(255, 176, 32, 0.4); }
+#live-badge[data-state="err"] .live-dot { background: var(--amber); }
+@keyframes pulse { 70% { box-shadow: 0 0 0 8px rgba(182, 255, 59, 0); } 100% { box-shadow: 0 0 0 0 rgba(182, 255, 59, 0); } }
+
+/* Bandeau défilant */
+.ticker { overflow: hidden; white-space: nowrap; }
+.ticker-track { display: inline-block; padding: 0.4rem 0; animation: ticker 60s linear infinite; }
+.ticker:hover .ticker-track { animation-play-state: paused; }
+@keyframes ticker { from { transform: translateX(0); } to { transform: translateX(-50%); } }
+
+.flash { animation: flash 1.8s ease-out; }
+@keyframes flash { from { background: rgba(182, 255, 59, 0.14); } to { background: transparent; } }
+
+.htmx-request.htmx-indicator, .htmx-request .htmx-indicator { opacity: 1; }
+
+@media (prefers-reduced-motion: reduce) {
+  .ticker-track, .skeleton, #live-badge .live-dot, .flash { animation: none !important; }
+}
+
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-thumb { background: #1f2a3e; border-radius: 8px; }
+::-webkit-scrollbar-track { background: transparent; }

@@ -1,0 +1,50 @@
+<div class="grid gap-0 md:grid-cols-5">
+  <div class="border-b border-edge p-4 md:col-span-2 md:border-b-0 md:border-r">
+    <div class="chart-title">Signaux d'injection détectés</div>
+    {% if signals %}
+    {% set top = signals[0][1] %}
+    <ul class="space-y-2">
+      {% for name, count in signals %}
+      <li class="grid grid-cols-[1fr,auto] items-center gap-2 text-xs">
+        <div>
+          <div class="font-mono text-slate-200">{{ name }}</div>
+          <div class="meter mt-1"><span style="width: {{ (count / top * 100) | round }}%; background: #ff4d5e"></span></div>
+        </div>
+        <span class="font-mono tabular-nums text-slate-200">{{ count }}</span>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="text-sm text-muted">Aucune tentative détectée.</p>
+    {% endif %}
+    <div class="chart-title mt-5">Collecte refusée</div>
+    {% if denied %}
+    <ul class="space-y-1.5 text-xs">
+      {% for d in denied %}
+      <li><span class="font-mono text-amber">⛔ {{ d.source_id }}</span> <span class="text-muted">— {{ d.reason }}</span></li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="text-sm text-muted">Aucun refus au dernier passage.</p>
+    {% endif %}
+  </div>
+  <div class="md:col-span-3">
+    <div class="chart-title px-4 pt-4">Articles mis en quarantaine</div>
+    {% if events %}
+    <ul class="max-h-[300px] divide-y divide-edge overflow-y-auto">
+      {% for e in events %}
+      <li class="px-4 py-2.5">
+        <div class="flex items-center gap-2 font-mono text-[10px] uppercase tracking-widest">
+          <span class="text-alarm">⛨ {{ 'détecté par le modèle' if e.stage == 'llm' else 'détecteur' }} · score {{ e.score }}</span>
+          <span class="ml-auto text-muted">{{ e.source_id }} · {{ e.ts | ago }}</span>
+        </div>
+        <p class="mt-1 truncate text-sm text-slate-200">{{ e.title }}</p>
+        <p class="mt-0.5 truncate font-mono text-[11px] text-muted">{{ e.signals }}</p>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="px-4 pb-6 pt-2 text-sm text-muted">Aucun article piégé n'a atteint le pipeline.</p>
+    {% endif %}
+  </div>
+</div>
