@@ -227,6 +227,10 @@ def create_app(
     def costs() -> JSONResponse:
         return JSONResponse([asdict(p) for p in data.costs()])
 
+    @app.get("/api/funnel")
+    def funnel() -> JSONResponse:
+        return JSONResponse(data.funnel())
+
     @app.get("/api/field")
     def field(filters: Annotated[FeedFilters, Depends(filters_from)]) -> JSONResponse:
         """Opportunités du terrain 3D : mêmes filtres que le flux, champs utiles seulement.

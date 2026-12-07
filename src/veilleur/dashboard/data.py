@@ -19,6 +19,42 @@ from veilleur.api_client import ApiClient, ApiError
 from veilleur.domain import Entity, Opportunity, Question, Theme
 from veilleur.runtime import RunRecord, StateStore
 
+# Entonnoir de sobriété : portes successives et sort de chaque article.
+FUNNEL_GATES = ("Collecte", "Sécurité", "Fraîcheur", "Doublons", "Pertinence", "LLM", "Base")
+FUNNEL_FATES = (  # clé, libellé, porte où l'article sort, animation
+    ("quarantine", "piégés : quarantaine", 1, "quarantine"),
+    ("stale", "trop anciens ou incomplets", 2, "fall"),
+    ("merged", "doublons fusionnés", 3, "merge"),
+    ("seen", "déjà traités", 4, "fade"),
+    ("offtopic", "hors sujet", 4, "fall"),
+    ("weak", "score trop faible", 4, "fall"),
+    ("deferred", "reportés (quota LLM)", 5, "wait"),
+    ("question", "questions à un humain", 5, "question"),
+    ("dropped", "écartés par le LLM", 5, "fall"),
+    ("known", "déjà en base", 6, "fade"),
+    ("created", "opportunités créées", 6, "arrive"),
+)
+
+
+def _fate(reason: str) -> str:
+    stage = reason.split(":", 1)[0]
+    if stage == "security":
+        return "quarantine"
+    if stage == "historique":
+        return "seen"
+    if stage == "prefilter":
+        return "offtopic"
+    if stage == "scoring":
+        return "weak"
+    if stage == "llm":
+        if "reporté" in reason:
+            return "deferred"
+        if "question" in reason:
+            return "question"
+        return "dropped"
+    return "stale"  # normalisation : trop ancien, sans date, événement passé…
+
+
 # ─── Journal de confiance ────────────────────────────────────────
 
 
@@ -251,6 +287,55 @@ class DashboardData:
         return view
 
     # ─── Runs et coûts ───
+
+    def funnel(self) -> dict[str, Any] | None:
+        """Devenir de chaque article du dernier run réel : de la collecte à la base.
+
+        Chaque article reçoit un sort (quarantaine, doublon, hors sujet…) tiré du
+        résumé du run ; la somme des sorts vaut toujours le nombre d'articles collectés.
+        Les doublons fusionnés absorbent l'écart entre articles et sujets regroupés.
+        """
+        run = next(
+            (
+                r
+                for r in self.state.recent_runs(30)
+                if not r.dry_run
+                and r.status in ("completed", "resumed")
+                and r.summary.get("funnel")
+            ),
+            None,
+        )
+        if run is None:
+            return None
+        summary = run.summary
+        funnel = summary["funnel"]
+        collected = int(funnel.get("collected", 0))
+        counts: Counter[str] = Counter()
+        for reason, count in (summary.get("rejections") or {}).items():
+            counts[_fate(reason)] += int(count)
+        counts["known"] += int(summary.get("duplicates") or 0)
+        counts["created"] += int(summary.get("created") or 0)
+        counts["merged"] = max(0, collected - sum(counts.values()))
+        llm = summary.get("llm") or {}
+        tokens = llm.get("tokens") or {}
+        naive = tokens.get("naive_input_estimate") or 0
+        return {
+            "run_id": run.run_id,
+            "label": f"{run.started_at:%d/%m %H:%M}",
+            "collected": collected,
+            "gates": list(FUNNEL_GATES),
+            "groups": [
+                {"key": key, "label": label, "gate": gate, "fate": fate, "count": counts[key]}
+                for key, label, gate, fate in FUNNEL_FATES
+                if counts[key]
+            ],
+            "llm": {
+                "sent": int(llm.get("items_sent") or 0),
+                "cached": int(llm.get("items_from_cache") or 0),
+                "cost_usd": float(llm.get("cost_usd") or 0),
+                "saved_ratio": (tokens.get("saved") or 0) / naive if naive else None,
+            },
+        }
 
     def runs(self, limit: int = 30) -> list[RunRecord]:
         return self.state.recent_runs(limit)

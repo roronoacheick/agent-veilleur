@@ -130,6 +130,7 @@
   ["run_finished", "run_failed", "run_resumed"].forEach((n) => on(n, () => {
     refresh("runs", "kpis", "feed", "security", "sources", "questions");
     loadCharts();
+    window.veilleurFunnel?.refresh();
   }));
 
   // ─── Graphiques (palette cosmique validée : daltonisme et contraste sur #08161a) ───

@@ -175,6 +175,44 @@ def test_costs_endpoint_feeds_the_charts(client: TestClient) -> None:
     assert point["saved_tokens"] == 46000
 
 
+def test_funnel_accounts_for_every_collected_article(client: TestClient, state: StateStore) -> None:
+    state.begin_run("run-2", NOW, dry_run=False)
+    state.finish_run(
+        "run-2",
+        NOW,
+        {
+            "created": 3,
+            "duplicates": 1,
+            "funnel": {"collected": 113, "safe": 111, "candidates": 30},
+            "rejections": {
+                "security: injection suspectée (quarantaine)": 2,
+                "normalize: article trop ancien": 4,
+                "historique: déjà traité lors d'un run précédent": 10,
+                "prefilter: aucune entité suivie citée": 61,
+                "llm: reporté au prochain run (quota par run)": 5,
+                "llm: information à clarifier (question posée)": 1,
+                "llm: pas une accroche exploitable": 6,
+            },
+            "llm": {
+                "items_sent": 12,
+                "cost_usd": 0.0014,
+                "tokens": {"naive_input_estimate": 50000, "saved": 46000},
+            },
+        },
+    )
+    funnel = client.get("/api/funnel").json()
+    assert funnel["run_id"] == "run-2"
+    groups = {g["key"]: g["count"] for g in funnel["groups"]}
+    assert sum(groups.values()) == funnel["collected"] == 113
+    assert groups["quarantine"] == 2
+    assert groups["offtopic"] == 61
+    assert groups["created"] == 3
+    assert groups["merged"] == 113 - (2 + 4 + 10 + 61 + 5 + 1 + 6 + 1 + 3)
+    assert funnel["llm"]["sent"] == 12
+    assert funnel["llm"]["saved_ratio"] == pytest.approx(0.92)
+    assert funnel["gates"][5] == "LLM"
+
+
 def test_field_endpoint_follows_feed_filters(
     client: TestClient, api: ApiClient, make_opportunity: Callable[..., OpportunityCreate]
 ) -> None:
