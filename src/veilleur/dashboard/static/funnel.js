@@ -28,13 +28,13 @@
     canvas.width = Math.round(width * dpr); canvas.height = Math.round(height * dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     if (!data) return;
-    const n = data.gates.length, left = 70, right = width - 90;
+    const n = data.gates.length, left = Math.min(70, width * 0.08), right = width - Math.min(90, width * 0.13);
     gateX = data.gates.map((_, i) => left + ((right - left) * i) / (n - 1));
     // Rayon du tube à chaque porte : proportionnel aux articles encore en lice.
     const alive = data.gates.map((_, gate) =>
       data.groups.filter((g) => g.gate >= gate).reduce((s, g) => s + g.count, 0));
     const max = Math.max(1, alive[0]);
-    tubeHalf = alive.map((a) => 14 + Math.sqrt(a / max) * Math.min(70, height * 0.24));
+    tubeHalf = alive.map((a) => 14 + Math.sqrt(a / max) * Math.min(70, height * 0.24, width * 0.12));
   }
   const cy = () => height * 0.5;
   // Bande haute pour les sorties latérales (quarantaine, questions), toujours dans le cadre.
@@ -149,11 +149,13 @@
       ctx.save();
       ctx.shadowColor = color; ctx.shadowBlur = isLlm ? 22 : 10;
       ctx.strokeStyle = color; ctx.lineWidth = isLlm ? 2.5 : 1.5;
-      ctx.beginPath(); ctx.ellipse(x, c, 7 + tubeHalf[i] * 0.18, tubeHalf[i] + 4, 0, 0, Math.PI * 2); ctx.stroke();
+      const rx = Math.min(7 + tubeHalf[i] * 0.18, (gateX[1] - gateX[0]) * 0.3);
+      ctx.beginPath(); ctx.ellipse(x, c, rx, tubeHalf[i] + 4, 0, 0, Math.PI * 2); ctx.stroke();
       ctx.restore();
       ctx.fillStyle = isLlm ? "#d7c6ff" : "#9fb8b3";
       ctx.font = "600 10px 'JetBrains Mono', monospace"; ctx.textAlign = "center";
-      ctx.fillText(data.gates[i].toUpperCase(), x, c + tubeHalf[i] + 22);
+      const spacing = gateX[1] - gateX[0], name = data.gates[i].toUpperCase();
+      ctx.fillText(spacing < 72 && name.length > 4 ? `${name.slice(0, 3)}.` : name, x, c + tubeHalf[i] + 22);
       const alive = data.groups.filter((g) => g.gate >= i && !(i === gateX.length - 1 && g.fate !== "arrive"))
         .reduce((s, g) => s + g.count, 0);
       ctx.fillStyle = "#ffffff"; ctx.font = "700 15px 'Barlow Condensed', sans-serif";
