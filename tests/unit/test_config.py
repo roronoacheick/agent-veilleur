@@ -16,11 +16,15 @@ def test_project_sources_file_is_valid() -> None:
     assert all(0 <= s.reliability <= 1 for s in sources.sources)
 
 
-def test_wildcard_source_covers_any_new_theme() -> None:
+def test_rugby_feed_is_ready_before_the_theme_exists() -> None:
     sources = load_sources(ROOT / "config" / "sources.yaml")
-    rugby = sources.enabled_for("rugby")
-    assert rugby, "une source '*' doit couvrir une thématique jamais vue"
-    assert all("*" in s.themes for s in rugby)
+    assert [s.id for s in sources.enabled_for("rugby")] == ["lequipe-rugby"]
+
+
+def test_sources_rejected_after_robots_review_are_disabled() -> None:
+    sources = {s.id: s for s in load_sources(ROOT / "config" / "sources.yaml").sources}
+    assert not sources["rmc-football"].enabled
+    assert not sources["google-news-entities"].enabled
 
 
 def _source(**overrides: object) -> dict[str, object]:

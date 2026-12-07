@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>Recherche (fixture)</title>
+    <link>https://search.example.com/</link>
+    <description>Flux de recherche agrégé</description>
+    <item>
+      <title>Kylian Mbappé élu joueur du mois - Journal Exemple</title>
+      <link>https://search.example.com/r/abc123</link>
+      <description>Le capitaine des Bleus récompensé.</description>
+      <pubDate>Mon, 07 Dec 2026 08:15:00 +0000</pubDate>
+      <source url="https://journal.example.fr">Journal Exemple</source>
+    </item>
+  </channel>
+</rss>
