@@ -1,7 +1,9 @@
 # Sources d'information autorisées.
 #
-# - kind         : type de collecteur qui traite la source (rss, rss_search, ...)
+# - kind         : type de collecteur (rss, rss_search, calendar, thesportsdb,
+#                  football_data, wikipedia_top)
 # - url          : URL fixe ; url_template : URL paramétrée par {query} (nom d'entité suivie)
+# - params       : réglages propres au collector (validés par son schéma)
 # - themes       : slugs des thématiques couvertes, "*" = toutes les thématiques actives
 # - reliability  : score de fiabilité 0..1, utilisé dans le scoring et contre les fausses infos
 # - rate_limit_per_min : plafond de requêtes vers ce domaine
@@ -69,4 +71,70 @@ sources:
     language: fr
     reliability: 0.6
     rate_limit_per_min: 20
+    enabled: false
+
+  # ─── Données structurées : des faits datés, pas des articles ──────────────
+
+  # Calendrier éditorial maison (journées thématiques, anniversaires), chaque
+  # entrée citant sa source. Proposé quand l'événement approche.
+  - id: calendrier-editorial
+    name: Calendrier éditorial
+    kind: calendar
+    themes: ["*"]
+    reliability: 0.95
+    params: {path: calendar.yaml, lookahead_days: 14}
+
+  # Matchs à venir (clé de test publique : 3 matchs par jour et par ligue).
+  # IDs : 4334 Ligue 1, 4480 Ligue des champions, 4423 LNB Élite, 4387 NBA, 4430 Top 14.
+  - id: thesportsdb-football
+    name: TheSportsDB
+    kind: thesportsdb
+    url: https://www.thesportsdb.com/api/v1/json
+    themes: [football]
+    language: en
+    reliability: 0.85
+    rate_limit_per_min: 25          # offre gratuite : 30 requêtes / minute
+    params: {leagues: [4334, 4480], days_ahead: 5}
+
+  - id: thesportsdb-basket
+    name: TheSportsDB
+    kind: thesportsdb
+    url: https://www.thesportsdb.com/api/v1/json
+    themes: [basketball]
+    language: en
+    reliability: 0.85
+    rate_limit_per_min: 25
+    params: {leagues: [4423, 4387], days_ahead: 5}
+
+  # Calendrier officiel plus complet ; nécessite FOOTBALL_DATA_API_KEY (gratuite).
+  # Sans clé, la source est ignorée et le journal de confiance l'indique.
+  - id: football-data
+    name: football-data.org
+    kind: football_data
+    url: https://api.football-data.org/v4
+    themes: [football]
+    language: en
+    reliability: 0.9
+    rate_limit_per_min: 10          # offre gratuite : 10 requêtes / minute
+    params: {competitions: [FL1, CL], days_ahead: 7}
+
+  # Tendances : pages Wikipédia les plus vues la veille (audience mesurée).
+  - id: wikipedia-tendances-fr
+    name: Wikipédia (pages les plus vues)
+    kind: wikipedia_top
+    url: https://wikimedia.org/api/rest_v1/metrics/pageviews/top
+    themes: ["*"]
+    language: fr
+    reliability: 0.8
+    params: {project: fr.wikipedia, max_items: 20}
+
+  # Écartée : robots.txt de reddit.com interdit toute collecte (« Disallow: / »)
+  # et l'API exige une autorisation explicite. Remplacée par les tendances Wikipédia.
+  - id: reddit-soccer
+    name: Reddit r/soccer
+    kind: rss
+    url: https://www.reddit.com/r/soccer/top/.rss
+    themes: [football]
+    language: en
+    reliability: 0.4
     enabled: false

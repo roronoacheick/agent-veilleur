@@ -43,6 +43,20 @@ class Settings(BaseSettings):
     llm_provider: str = Field(default="fake", pattern=r"^(fake|anthropic)$")
     llm_model: str | None = None  # surcharge du modèle défini dans pipeline.yaml
 
+    # Clés des API sportives (noms usuels, sans préfixe). Absentes : source ignorée
+    # (football-data) ou clé de test publique (TheSportsDB).
+    football_data_api_key: SecretStr | None = Field(
+        default=None, validation_alias="FOOTBALL_DATA_API_KEY"
+    )
+    thesportsdb_api_key: SecretStr | None = Field(
+        default=None, validation_alias="THESPORTSDB_API_KEY"
+    )
+
+    def secret_values(self) -> list[str]:
+        """Valeurs à masquer dans les journaux."""
+        keys = [self.api_key, self.football_data_api_key, self.thesportsdb_api_key]
+        return [k.get_secret_value() for k in keys if k is not None]
+
     @field_validator("api_base_url")
     @classmethod
     def _valid_url(cls, value: str) -> str:

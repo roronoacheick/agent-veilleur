@@ -31,6 +31,10 @@ class FetchDeniedError(Exception):
 class FetchError(Exception):
     """Échec technique de récupération."""
 
+    def __init__(self, message: str, status: int | None = None) -> None:
+        super().__init__(message)
+        self.status = status
+
 
 @dataclass(frozen=True, slots=True)
 class FetchResult:
@@ -71,19 +75,23 @@ class PoliteFetcher:
             return 0, ""
         return response.status_code, response.text
 
-    def get(self, url: str, *, per_minute: int = 30) -> FetchResult:
+    def get(
+        self, url: str, *, per_minute: int = 30, headers: dict[str, str] | None = None
+    ) -> FetchResult:
         decision = self.robots.check(url)
         if not decision.allowed:
             raise FetchDeniedError(url, decision.reason)
 
         self._rate.wait(urlsplit(url).netloc, per_minute)
-        headers = {**self._headers, **self._validators.get(url, {})}
+        headers = {**self._headers, **(headers or {}), **self._validators.get(url, {})}
         try:
             with self._client.stream("GET", url, headers=headers) as response:
                 if response.status_code == 304:
                     return FetchResult(url, 304, b"", not_modified=True)
                 if response.status_code >= 400:
-                    raise FetchError(f"HTTP {response.status_code} pour {url}")
+                    raise FetchError(
+                        f"HTTP {response.status_code} pour {url}", response.status_code
+                    )
                 content = self._read_capped(response)
         except httpx.HTTPError as exc:
             raise FetchError(f"{type(exc).__name__} pour {url}") from exc
