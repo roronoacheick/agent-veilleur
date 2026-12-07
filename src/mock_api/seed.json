@@ -1,0 +1,28 @@
+{
+  "themes": [
+    {
+      "slug": "football",
+      "name": "Football",
+      "active": true,
+      "keywords": ["football", "foot", "soccer", "mercato", "but", "penalty", "ballon d'or"],
+      "zones": ["FR", "EU", "INT"]
+    }
+  ],
+  "entities": [
+    {"theme": "football", "type": "competition", "name": "Ligue 1", "aliases": ["Ligue 1 McDonald's", "L1", "championnat de France"], "zone": "FR"},
+    {"theme": "football", "type": "competition", "name": "Ligue des champions", "aliases": ["Champions League", "UEFA Champions League", "C1", "LDC"], "zone": "EU"},
+    {"theme": "football", "type": "competition", "name": "Coupe de France", "aliases": ["CDF"], "zone": "FR"},
+    {"theme": "football", "type": "competition", "name": "Arkema Première Ligue", "aliases": ["D1 Arkema", "D1 féminine", "Première Ligue"], "zone": "FR"},
+    {"theme": "football", "type": "team", "name": "Équipe de France", "aliases": ["Bleus", "Les Bleus", "France national team"], "zone": "FR"},
+    {"theme": "football", "type": "team", "name": "Équipe de France féminine", "aliases": ["Bleues", "Les Bleues"], "zone": "FR"},
+    {"theme": "football", "type": "club", "name": "Paris Saint-Germain", "aliases": ["PSG", "Paris SG"], "zone": "FR", "metadata": {"founded_year": 1970, "city": "Paris"}},
+    {"theme": "football", "type": "club", "name": "Olympique de Marseille", "aliases": ["OM", "l'OM"], "zone": "FR", "metadata": {"founded_year": 1899, "city": "Marseille"}},
+    {"theme": "football", "type": "club", "name": "Olympique Lyonnais", "aliases": ["OL", "l'OL"], "zone": "FR", "metadata": {"founded_year": 1950, "city": "Lyon"}},
+    {"theme": "football", "type": "club", "name": "LOSC Lille", "aliases": ["LOSC", "Lille OSC"], "zone": "FR", "metadata": {"founded_year": 1944, "city": "Lille"}},
+    {"theme": "football", "type": "club", "name": "AS Monaco", "aliases": ["Monaco", "ASM"], "zone": "FR", "metadata": {"founded_year": 1924, "city": "Monaco"}},
+    {"theme": "football", "type": "club", "name": "RC Lens", "aliases": ["Racing Club de Lens", "Sang et Or"], "zone": "FR", "metadata": {"founded_year": 1906, "city": "Lens"}},
+    {"theme": "football", "type": "club", "name": "Stade Rennais", "aliases": ["Stade Rennais FC", "SRFC"], "zone": "FR", "metadata": {"founded_year": 1901, "city": "Rennes"}},
+    {"theme": "football", "type": "player", "name": "Kylian Mbappé", "aliases": ["Mbappé", "Mbappe"], "zone": "INT"},
+    {"theme": "football", "type": "player", "name": "Ousmane Dembélé", "aliases": ["Dembélé", "Dembele"], "zone": "FR"}
+  ]
+}
