@@ -60,6 +60,9 @@ def normalize(item: RawItem, config: NormalizationConfig, now: datetime) -> Arti
     if now - published > timedelta(hours=config.max_age_hours):
         return Rejection("normalize", "article trop ancien", item.url)
 
+    if item.event_date is not None and item.event_date < now.date():
+        return Rejection("normalize", "événement déjà passé", item.url)
+
     excerpt = truncate(strip_html(item.summary), config.max_excerpt_chars)
     return Article(
         id=article_id(canonical),
@@ -76,4 +79,7 @@ def normalize(item: RawItem, config: NormalizationConfig, now: datetime) -> Arti
         theme_slugs=item.theme_slugs,
         categories=tuple(strip_html(c) for c in item.categories if c.strip()),
         query_entity_id=item.query_entity_id,
+        event_date=item.event_date,
+        type_hint=item.type_hint,
+        popularity=item.popularity,
     )

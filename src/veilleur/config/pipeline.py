@@ -58,6 +58,8 @@ class ScoringConfig(_Cfg):
         relevance=0.35, freshness=0.25, virality=0.2, reliability=0.2
     )
     freshness_half_life_hours: float = Field(default=24, gt=0)
+    # Événement à venir : l'actualité est d'autant plus « chaude » qu'il est proche.
+    event_half_life_days: float = Field(default=3, gt=0)
     multi_source_bonus: int = Field(default=10, ge=0, le=50)
     multi_source_bonus_max: int = Field(default=20, ge=0, le=100)
     min_total: int = Field(default=40, ge=0, le=100)
