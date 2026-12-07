@@ -6,29 +6,26 @@
 # - reliability  : score de fiabilité 0..1, utilisé dans le scoring et contre les fausses infos
 # - rate_limit_per_min : plafond de requêtes vers ce domaine
 #
-# Ajouter une discipline : ajouter la thématique en base + (optionnel) ses flux ici.
-# Les sources "rss_search" couvrent automatiquement toute nouvelle thématique.
+# Ajouter une discipline : ajouter la thématique en base + (si besoin) ses flux ici.
+# Une source n'est interrogée que si une thématique active qu'elle couvre existe en base.
+#
+# Collecte responsable : robots.txt est vérifié à chaque run (règles pour notre
+# user-agent ET refus explicites envers les agents IA, cf. pipeline.yaml).
+# Les sources ci-dessous marquées « enabled: false » ont été écartées après
+# vérification manuelle ; la vérification automatique les rejetterait de toute façon.
 version: 1
 
 sources:
   - id: lequipe-football
-    name: L'Équipe — Football
+    name: L'Équipe
     kind: rss
     url: https://dwh.lequipe.fr/api/edito/rss?path=/Football/
     themes: [football]
     language: fr
     reliability: 0.9
 
-  - id: rmc-football
-    name: RMC Sport — Football
-    kind: rss
-    url: https://rmcsport.bfmtv.com/rss/football/
-    themes: [football]
-    language: fr
-    reliability: 0.85
-
   - id: bbc-football
-    name: BBC Sport — Football
+    name: BBC Sport
     kind: rss
     url: https://feeds.bbci.co.uk/sport/football/rss.xml
     themes: [football]
@@ -36,18 +33,40 @@ sources:
     reliability: 0.9
 
   - id: lequipe-basket
-    name: L'Équipe — Basket
+    name: L'Équipe
     kind: rss
     url: https://dwh.lequipe.fr/api/edito/rss?path=/Basket/
     themes: [basketball]
     language: fr
     reliability: 0.9
 
+  - id: lequipe-rugby
+    name: L'Équipe
+    kind: rss
+    url: https://dwh.lequipe.fr/api/edito/rss?path=/Rugby/
+    themes: [rugby]
+    language: fr
+    reliability: 0.9
+
+  # Écartée : robots.txt de RMC Sport refuse explicitement les assistants IA
+  # (Claude-User, ChatGPT-User, Perplexity-User...).
+  - id: rmc-football
+    name: RMC Sport
+    kind: rss
+    url: https://rmcsport.bfmtv.com/rss/football/
+    themes: [football]
+    language: fr
+    reliability: 0.85
+    enabled: false
+
+  # Écartée : robots.txt de news.google.com interdit /rss à tous les robots.
+  # Conservée comme exemple de source « rss_search » (une requête par entité suivie).
   - id: google-news-entities
-    name: Google News — recherche par entité suivie
+    name: Google News
     kind: rss_search
     url_template: https://news.google.com/rss/search?q={query}&hl=fr&gl=FR&ceid=FR:fr
     themes: ["*"]
     language: fr
     reliability: 0.6
     rate_limit_per_min: 20
+    enabled: false

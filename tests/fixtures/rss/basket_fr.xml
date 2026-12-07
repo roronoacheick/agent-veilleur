@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>Basket FR (fixture)</title>
+    <link>https://basket.example.org/</link>
+    <description>Flux de test basket</description>
+    <item>
+      <title>Victor Wembanyama signe un nouveau record en NBA</title>
+      <link>https://basket.example.org/article/wemby-record</link>
+      <description>Le Français a battu un record de contres sur un match.</description>
+      <pubDate>Mon, 07 Dec 2026 06:30:00 +0000</pubDate>
+    </item>
+    <item>
+      <title>L'ASVEL s'impose en Betclic Élite</title>
+      <link>https://basket.example.org/article/asvel-betclic</link>
+      <description>Villeurbanne enchaîne une quatrième victoire de rang.</description>
+      <pubDate>Mon, 07 Dec 2026 07:30:00 +0000</pubDate>
+    </item>
+  </channel>
+</rss>

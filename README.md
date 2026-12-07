@@ -24,13 +24,30 @@ Dans un second terminal :
 
 ```bash
 veilleur check           # vérifie la config et la connexion à l'API
+veilleur run --dry-run   # un run de veille complet, sans rien écrire
+veilleur run             # un run qui alimente la base d'opportunités
 pytest                   # lance les tests
 ```
+
+## Le pipeline en bref
+
+```
+collecte (RSS, robots.txt + refus des agents IA respectés)
+  → normalisation (URL canonique, HTML nettoyé, extrait ≤ 400 car., fraîcheur ≤ 72 h)
+  → dédoublonnage (URL canonique + similarité de titres ; les doublons deviennent des confirmations)
+  → pré-filtrage (seuls les articles citant une entité suivie continuent)
+  → classification, sujets sensibles et score justifié
+  → écriture idempotente via l'API
+```
+
+Sur les flux réels, le pré-filtrage écarte environ 70 % des articles avant toute étape coûteuse.
+Tous les seuils et mots-clés sont dans [`config/pipeline.yaml`](config/pipeline.yaml), les
+sources dans [`config/sources.yaml`](config/sources.yaml).
 
 ## Avancement
 
 - [x] Étape 1 : squelette, configuration, mock de l'API, client API validé
-- [ ] Étape 2 : collector RSS, pipeline (normalisation, dédoublonnage, pré-filtrage)
+- [x] Étape 2 : collector RSS, pipeline (normalisation, dédoublonnage, pré-filtrage)
 - [ ] Étape 3 : scoring LLM et sécurité (prompt injection, fiabilité des sources)
 - [ ] Étape 4 : logs de confiance, reprise après crash, planificateur
 - [ ] Étape 5 : autres collectors

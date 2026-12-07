@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>Foot FR (fixture)</title>
+    <link>https://foot.example.org/</link>
+    <description>Flux de test</description>
+    <item>
+      <title>Classique PSG – OM : le programme de dimanche</title>
+      <link>https://www.foot.example.org/article/classique-psg-om/?at_medium=RSS_feeds&amp;utm_source=rss#top</link>
+      <description><![CDATA[<img src="https://img.example.org/1.jpg"><p>Le Classique de Ligue 1 entre le Paris Saint-Germain et l'Olympique de Marseille se jouera dimanche soir au Parc des Princes.</p>]]></description>
+      <category>Foot, Ligue 1</category>
+      <pubDate>Mon, 07 Dec 2026 08:00:00 +0000</pubDate>
+    </item>
+    <item>
+      <title>Mercato : le PSG proche d'un accord pour un milieu offensif</title>
+      <link>https://foot.example.org/article/mercato-psg-milieu</link>
+      <description>Les dirigeants parisiens avancent sur le dossier, selon nos informations.</description>
+      <pubDate>Mon, 07 Dec 2026 10:00:00 +0000</pubDate>
+    </item>
+    <item>
+      <title>Décès d'un ancien gardien de l'OM, le monde du football en deuil</title>
+      <link>https://foot.example.org/article/deces-ancien-gardien-om</link>
+      <description>L'Olympique de Marseille a annoncé la disparition de son ancien gardien.</description>
+      <pubDate>Mon, 07 Dec 2026 09:30:00 +0000</pubDate>
+    </item>
+    <item>
+      <title>Les Bleues lancent une initiative solidaire pour les clubs amateurs</title>
+      <link>https://foot.example.org/article/bleues-initiative-solidaire</link>
+      <description>Les joueuses de l'équipe de France féminine soutiennent une association locale.</description>
+      <pubDate>Mon, 07 Dec 2026 07:00:00 +0000</pubDate>
+    </item>
+    <item>
+      <title>Le nom du futur sélectionneur bientôt connu</title>
+      <link>https://foot.example.org/article/nom-selectionneur</link>
+      <description>La fédération communiquera dans les prochains jours.</description>
+      <pubDate>Mon, 07 Dec 2026 06:00:00 +0000</pubDate>
+    </item>
+    <item>
+      <title>Tennis : Alcaraz qualifié pour les demi-finales</title>
+      <link>https://foot.example.org/article/tennis-alcaraz</link>
+      <description>L'Espagnol n'a laissé aucune chance à son adversaire.</description>
+      <pubDate>Mon, 07 Dec 2026 05:00:00 +0000</pubDate>
+    </item>
+    <item>
+      <title>Il y a une semaine, l'OL battait Lens</title>
+      <link>https://foot.example.org/article/ol-lens-ancien</link>
+      <description>Retour sur un match déjà ancien.</description>
+      <pubDate>Tue, 01 Dec 2026 20:00:00 +0000</pubDate>
+    </item>
+    <item>
+      <title>Article sans date sur l'OL</title>
+      <link>https://foot.example.org/article/sans-date</link>
+      <description>Cet item n'a pas de date de publication.</description>
+    </item>
+  </channel>
+</rss>

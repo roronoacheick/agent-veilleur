@@ -51,6 +51,10 @@ class Settings(BaseSettings):
     def sources_file(self) -> Path:
         return self.config_dir / "sources.yaml"
 
+    @property
+    def pipeline_file(self) -> Path:
+        return self.config_dir / "pipeline.yaml"
+
 
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:
