@@ -41,6 +41,7 @@ where = ["src"]
 [tool.setuptools.package-data]
 mock_api = ["seed.json"]
 "veilleur.llm" = ["prompts/*.md"]
+"veilleur.demo" = ["scenario.yaml"]
 "veilleur.dashboard" = ["templates/*.html", "templates/partials/*.html", "static/*"]
 
 [tool.pytest.ini_options]

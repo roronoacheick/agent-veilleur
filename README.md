@@ -68,6 +68,43 @@ veilleur dashboard       # salle de contrôle sur http://127.0.0.1:8000
 pytest                   # lance les tests
 ```
 
+## Démo pour le jury (5 minutes)
+
+**1. Les règles, prouvées en 3 secondes.** Cette démo fonctionne hors ligne et sans clé.
+
+```bash
+veilleur demo            # ou : docker compose run --rm agent veilleur demo
+```
+
+La commande rejoue un scénario complet et vérifie chaque affirmation. Elle échoue si une seule
+ne tient pas, et la CI l'exécute à chaque push.
+
+| Étape | Ce qu'on voit | Règles |
+|---|---|---|
+| Run sur un web piégé | 3 articles piégés mis en quarantaine (consigne visible, balises de rôle encodées, texte caché en CSS), un faux ami accepté | 5 |
+| Coupure de courant après 2 écritures | Le processus meurt en pleine écriture | 9 |
+| Redémarrage | Les écritures manquantes sont rejouées sans appel LLM. L'écriture coupée est reconnue par l'API : aucun doublon | 9, 8 |
+| Résultat | Opportunités sourcées et scorées. Le décès est signalé sensible, la rumeur devient une question | 4, 6, 1 |
+| Ajout du basket par l'API | Une thématique et deux entités, sans une ligne de code | 2 |
+| Run suivant | Seuls les articles basket partent au LLM : le foot déjà traité est ignoré | 2, 8 |
+| Planificateur et journal | Un run toutes les 30 min, un seul à la fois. Chaque décision est en JSON | 3, 7 |
+
+**2. La vraie vie, en direct.** Lancer `docker compose up --build` et ouvrir
+<http://localhost:8000> :
+
+1. Cliquer sur **Lancer un run**. Les opportunités arrivent en direct dans le panneau « En direct »
+   et dans le bandeau défilant.
+2. Ouvrir une carte et dérouler **Score justifié** : on voit le détail du score et ses sources.
+3. Dans **Sobriété**, comparer les tokens consommés au coût. Le premier run paie le prompt
+   système, les suivants le lisent en cache.
+4. Dans **Sécurité**, voir les articles mis en quarantaine et les collectes refusées
+   (robots.txt, refus des IA), avec leur raison.
+5. Dans **Disciplines et entités**, ajouter le handball puis relancer un run : aucun code
+   n'est modifié.
+6. Pendant un run, lancer `docker compose kill agent` puis `docker compose up -d agent`. La frise
+   des runs indique « repris après crash » si l'agent était en train d'écrire, ou « abandonné »
+   s'il ne l'était pas encore. Dans ce cas, le cache LLM évite de repayer les lots déjà évalués.
+
 ## Architecture
 
 ```mermaid
@@ -246,6 +283,7 @@ src/veilleur/
   security/     détection d'injection, robots.txt, limitation de débit
   runtime/      journal de confiance, point de reprise, verrou, planificateur
   dashboard/    salle de contrôle (FastAPI, Jinja2, HTMX, SSE)
+  demo/         démonstration scénarisée et vérifiée (`veilleur demo`)
 src/mock_api/   mock de l'API de la base d'opportunités
 tests/          tests unitaires et d'intégration (flux et pages réels en fixtures)
 ```
@@ -268,4 +306,4 @@ tests/          tests unitaires et d'intégration (flux et pages réels en fixtu
 - [x] Étape 5 : autres collectors
 - [x] Étape 6 : dashboard
 - [x] Étape 7 : Docker et documentation
-- [ ] Étape 8 : finitions
+- [x] Étape 8 : finitions (démo scénarisée, détection renforcée, affichage mobile)

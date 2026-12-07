@@ -113,3 +113,9 @@ body {
 ::-webkit-scrollbar { width: 8px; height: 8px; }
 ::-webkit-scrollbar-thumb { background: #1f2a3e; border-radius: 8px; }
 ::-webkit-scrollbar-track { background: transparent; }
+
+/* Petits écrans : un élément de grille ne s'élargit jamais au-delà de sa colonne. */
+.grid > * { min-width: 0; }
+@media (max-width: 639px) {
+  .panel-hint { display: none; }
+}

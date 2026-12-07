@@ -41,15 +41,22 @@ class KeywordIndex:
     """Recherche de mots-clés en début de mot, insensible à la casse et aux accents.
 
     ``violen`` trouve « violences », ``ballon d'or`` trouve « Ballon d'Or ».
+    Un ``$`` final exige le mot entier : ``finale$`` trouve « finale » mais pas
+    « finalement », ``affiche$`` ne trouve pas « affichera ».
     """
 
     def __init__(self, keywords: Iterable[str]) -> None:
-        folded = sorted({fold(k) for k in keywords if fold(k)}, key=len, reverse=True)
-        self._pattern = (
-            re.compile(r"(?<![a-z0-9])(" + "|".join(re.escape(k) for k in folded) + ")")
-            if folded
-            else None
-        )
+        terms: dict[str, bool] = {}
+        for keyword in keywords:
+            exact = keyword.rstrip().endswith("$")
+            folded = fold(keyword.rstrip().removesuffix("$"))
+            if folded:
+                terms[folded] = terms.get(folded, True) and exact  # le préfixe l'emporte
+        parts = [
+            re.escape(term) + (r"(?![a-z0-9])" if exact else "")
+            for term, exact in sorted(terms.items(), key=lambda t: len(t[0]), reverse=True)
+        ]
+        self._pattern = re.compile(r"(?<![a-z0-9])(" + "|".join(parts) + ")") if parts else None
 
     def find(self, folded_text: str) -> list[str]:
         if self._pattern is None:

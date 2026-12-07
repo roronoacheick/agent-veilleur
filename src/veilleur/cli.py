@@ -230,6 +230,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     dash = sub.add_parser("dashboard", help="salle de contrôle web")
     dash.add_argument("--host", default="127.0.0.1", help="127.0.0.1 par défaut (local)")
     dash.add_argument("--port", type=int, default=8000)
+    sub.add_parser("demo", help="démonstration scénarisée des règles (hors ligne, sans clé)")
     runs = sub.add_parser("runs", help="historique des runs (point de reprise SQLite)")
     runs.add_argument("--limit", type=int, default=20)
 
@@ -245,6 +246,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         return cmd_dashboard(settings, args.host, args.port)
     if args.command == "runs":
         return cmd_runs(settings, args.limit)
+    if args.command == "demo":
+        from veilleur.demo import run_demo
+
+        return run_demo(settings)
     return 2  # pragma: no cover
 
 
