@@ -74,8 +74,31 @@ class ClassificationConfig(_Cfg):
     sensitive: tuple[SensitiveRule, ...] = ()
 
 
+class ModelPricing(_Cfg):
+    """USD par million de tokens."""
+
+    input: float = Field(ge=0)
+    output: float = Field(ge=0)
+    cache_read: float = Field(ge=0)
+    cache_write: float = Field(ge=0)
+
+
+class LlmConfig(_Cfg):
+    model: str = "claude-haiku-5-5"
+    effort: str = Field(default="low", pattern=r"^(low|medium|high|xhigh|max)$")
+    prompt_version: str = Field(default="score_v1", pattern=r"^[a-z0-9_]+$")
+    batch_size: int = Field(default=8, ge=1, le=50)
+    max_candidates_per_run: int = Field(default=30, ge=0, le=1000)
+    max_output_tokens: int = Field(default=4000, ge=256, le=64000)
+    max_excerpt_chars: int = Field(default=300, ge=50, le=2000)
+    run_token_budget: int = Field(default=60000, ge=0)
+    cache_ttl_hours: float = Field(default=168, gt=0)
+    pricing_usd_per_mtok: dict[str, ModelPricing] = Field(default_factory=dict)
+
+
 class PipelineConfig(_Cfg):
     version: int = Field(default=1, ge=1)
+    llm: LlmConfig = LlmConfig()
     collection: CollectionConfig = CollectionConfig()
     normalization: NormalizationConfig = NormalizationConfig()
     dedup: DedupConfig = DedupConfig()
