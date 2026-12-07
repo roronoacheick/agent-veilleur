@@ -129,13 +129,13 @@
     loadCharts();
   }));
 
-  // ─── Graphiques (palette catégorielle validée sur fond sombre) ───
+  // ─── Graphiques (palette cosmique validée : daltonisme et contraste sur #08161a) ───
   const SERIES = [
-    { key: "input_tokens", label: "Entrée", color: "#338ced" },
-    { key: "output_tokens", label: "Sortie", color: "#e76624" },
-    { key: "cache_tokens", label: "Lus en cache", color: "#00a888" },
+    { key: "input_tokens", label: "Entrée", color: "#9466ff" },
+    { key: "output_tokens", label: "Sortie", color: "#c98a20" },
+    { key: "cache_tokens", label: "Lus en cache", color: "#14b27b" },
   ];
-  const TEXT = "#c3ccda", GRID = "rgba(138,150,171,0.12)", SURFACE = "#0d1422";
+  const TEXT = "#c4d6d2", GRID = "rgba(138,166,163,0.12)", SURFACE = "#08161a";
   Chart.defaults.color = TEXT;
   Chart.defaults.font.family = "Inter, system-ui, sans-serif";
   Chart.defaults.font.size = 11;
@@ -144,7 +144,7 @@
     interaction: { mode: "index", intersect: false },
     plugins: {
       legend: { display: stacked, position: "bottom", labels: { boxWidth: 10, boxHeight: 10, usePointStyle: true, pointStyle: "rectRounded", padding: 14 } },
-      tooltip: { backgroundColor: "#111a2b", borderColor: "#1c2638", borderWidth: 1, titleFont: { family: "JetBrains Mono" }, bodyFont: { family: "JetBrains Mono" }, padding: 10 },
+      tooltip: { backgroundColor: "#0c2026", borderColor: "#173236", borderWidth: 1, titleFont: { family: "JetBrains Mono" }, bodyFont: { family: "JetBrains Mono" }, padding: 10 },
     },
     scales: {
       x: { stacked, grid: { display: false }, ticks: { maxRotation: 0, autoSkip: true, maxTicksLimit: 6 } },
@@ -160,7 +160,7 @@
     try { points = await (await fetch("/api/costs")).json(); } catch { return; }
     const labels = points.map((p) => p.label);
     const tokenSets = SERIES.map((s) => ({ label: s.label, data: points.map((p) => p[s.key]), ...bar(s.color) }));
-    const costSet = [{ label: "Coût (USD)", data: points.map((p) => p.cost_usd), ...bar("#338ced") }];
+    const costSet = [{ label: "Coût (USD)", data: points.map((p) => p.cost_usd), ...bar("#9466ff") }];
     if (tokensChart) {
       tokensChart.data.labels = labels; tokensChart.data.datasets = tokenSets; tokensChart.update();
       costChart.data.labels = labels; costChart.data.datasets = costSet; costChart.update();

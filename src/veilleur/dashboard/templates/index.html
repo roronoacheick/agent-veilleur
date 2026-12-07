@@ -13,8 +13,9 @@
       theme: {
         extend: {
           colors: {
-            night: "#070b14", panel: "#0d1422", edge: "#1c2638", muted: "#8a96ab",
-            pitch: "#b6ff3b", signal: "#38e1ff", amber: "#ffb020", alarm: "#ff4d5e",
+            night: "#030a0b", panel: "#08161a", edge: "#173236", muted: "#8aa6a3",
+            pitch: "#3ef0a6", signal: "#b48cff", amber: "#f5c04a", alarm: "#ff4d6d",
+            magenta: "#e45cff",
           },
           fontFamily: {
             display: ["Barlow Condensed", "sans-serif"],
@@ -33,14 +34,14 @@
   <div class="scanlines pointer-events-none fixed inset-0 z-0"></div>
 
   <!-- ─── Bandeau ─── -->
-  <header class="relative z-10 border-b border-edge bg-night/90 backdrop-blur">
+  <header class="relative z-10 border-b border-edge bg-night/60 backdrop-blur-md">
     <div class="mx-auto flex max-w-[1600px] flex-wrap items-center gap-x-6 gap-y-3 px-4 py-3 sm:px-6">
       <div class="flex items-center gap-3">
         <div class="grid h-9 w-9 place-items-center rounded-md border border-pitch/40 bg-pitch/10">
           <svg viewBox="0 0 24 24" class="h-5 w-5 text-pitch" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18"/><circle cx="12" cy="12" r="3"/></svg>
         </div>
         <div>
-          <div class="font-display text-xl font-bold leading-none tracking-[0.18em] text-white">VEILLEUR</div>
+          <div class="brand font-display text-xl font-bold leading-none tracking-[0.18em] text-white">VEILLEUR</div>
           <div class="font-mono text-[10px] uppercase tracking-[0.3em] text-muted">salle de contrôle · v{{ version }}</div>
         </div>
       </div>
@@ -57,13 +58,14 @@
         </div>
         {% if can_run %}
         <button hx-post="/runs" hx-target="#runs" hx-swap="innerHTML"
-                class="group flex items-center gap-2 rounded-md border border-pitch/50 bg-pitch/10 px-4 py-2 font-display text-sm font-semibold uppercase tracking-[0.15em] text-pitch transition hover:bg-pitch hover:text-night focus:outline-none focus-visible:ring-2 focus-visible:ring-pitch">
+                class="glow-btn group flex items-center gap-2 rounded-md border border-pitch/50 bg-pitch/10 px-4 py-2 font-display text-sm font-semibold uppercase tracking-[0.15em] text-pitch transition hover:bg-pitch hover:text-night focus:outline-none focus-visible:ring-2 focus-visible:ring-pitch">
           <svg viewBox="0 0 24 24" class="h-4 w-4" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
           Lancer un run
         </button>
         {% endif %}
       </div>
     </div>
+    <div class="energy-line"></div>
     <!-- Bandeau défilant : dernières détections -->
     <div class="ticker border-t border-edge bg-panel/60">
       <div id="ticker" class="ticker-track font-mono text-xs text-muted">

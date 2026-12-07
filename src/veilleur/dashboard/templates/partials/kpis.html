@@ -1,10 +1,10 @@
 {% set tiles = [
-  ("Opportunités 24 h", o.opportunities_24h, "#b6ff3b", "détectées et sourcées"),
-  ("Sujets sensibles", o.sensitive_24h, "#ff4d5e", "à traiter avec soin"),
-  ("Questions ouvertes", o.open_questions, "#38e1ff", "attendent un humain"),
-  ("Runs 24 h", o.runs_24h, "#8a96ab", (RUN_LABELS.get(o.last_run.status, o.last_run.status) ~ " · " ~ (o.last_run.started_at | ago)) if o.last_run else "aucun run"),
-  ("Coût LLM 24 h", "%.4f $" | format(o.cost_24h), "#ffb020", "%d tokens" | format(o.tokens_24h)),
-  ("Tokens économisés", ("%d %%" | format(o.savings_ratio * 100)) if o.savings_ratio is not none else "—", "#b6ff3b", "vs envoi brut des articles"),
+  ("Opportunités 24 h", o.opportunities_24h, "var(--pitch)", "détectées et sourcées"),
+  ("Sujets sensibles", o.sensitive_24h, "var(--alarm)", "à traiter avec soin"),
+  ("Questions ouvertes", o.open_questions, "var(--signal)", "attendent un humain"),
+  ("Runs 24 h", o.runs_24h, "var(--muted)", (RUN_LABELS.get(o.last_run.status, o.last_run.status) ~ " · " ~ (o.last_run.started_at | ago)) if o.last_run else "aucun run"),
+  ("Coût LLM 24 h", "%.4f $" | format(o.cost_24h), "var(--amber)", "%d tokens" | format(o.tokens_24h)),
+  ("Tokens économisés", ("%d %%" | format(o.savings_ratio * 100)) if o.savings_ratio is not none else "—", "var(--pitch)", "vs envoi brut des articles"),
 ] %}
 {% if not o.api_ok %}
 <div role="alert" class="mb-3 flex items-center gap-3 rounded-lg border border-amber/40 bg-amber/10 px-4 py-2 text-sm text-amber">

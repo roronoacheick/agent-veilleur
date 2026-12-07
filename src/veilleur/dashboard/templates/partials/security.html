@@ -8,7 +8,7 @@
       <li class="grid grid-cols-[1fr,auto] items-center gap-2 text-xs">
         <div>
           <div class="font-mono text-slate-200">{{ name }}</div>
-          <div class="meter mt-1"><span style="width: {{ (count / top * 100) | round }}%; background: #ff4d5e"></span></div>
+          <div class="meter mt-1"><span style="width: {{ (count / top * 100) | round }}%; background: var(--alarm)"></span></div>
         </div>
         <span class="font-mono tabular-nums text-slate-200">{{ count }}</span>
       </li>
