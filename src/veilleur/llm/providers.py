@@ -11,10 +11,11 @@
 from __future__ import annotations
 
 import copy
+import re
 import time
 from abc import ABC, abstractmethod
 from collections.abc import Callable
-from typing import Any
+from typing import Any, ClassVar
 
 import httpx
 from pydantic import ValidationError
@@ -118,7 +119,15 @@ class GroqProvider(LlmProvider):
 
     name = "groq"
     BASE_URL = "https://api.groq.com/openai/v1"
-    MAX_RETRY_WAIT_S = 10.0  # au-delà, on n'attend pas : le lot passe en repli heuristique
+    MAX_WAIT_S = 65.0  # une fenêtre de débit Groq dure une minute ; au-delà : repli
+    MAX_ATTEMPTS = 3
+    REASONING: ClassVar[dict[str, str]] = {
+        "low": "low",
+        "medium": "medium",
+        "high": "high",
+        "xhigh": "high",
+        "max": "high",
+    }
 
     def __init__(
         self,
@@ -126,6 +135,7 @@ class GroqProvider(LlmProvider):
         *,
         max_tokens: int,
         api_key: str | None,
+        effort: str = "low",
         client: httpx.Client | None = None,
         timeout_s: float = 60.0,
         sleep: Callable[[float], None] = time.sleep,
@@ -134,6 +144,9 @@ class GroqProvider(LlmProvider):
             raise LlmError("GROQ_API_KEY manquante : renseignez-la dans .env")
         self.model = model
         self._max_tokens = max_tokens
+        # gpt-oss « réfléchit » avant de répondre : ces jetons comptent dans la limite par
+        # minute. Un classement court n'a besoin que d'une réflexion légère.
+        self._reasoning = self.REASONING.get(effort, "low")
         self._sleep = sleep
         self._client = client or httpx.Client(
             base_url=self.BASE_URL,
@@ -141,23 +154,55 @@ class GroqProvider(LlmProvider):
             timeout=timeout_s,
         )
         self._schema = strict_json_schema(BatchOutput)
+        # Dernier état de la limite de jetons par minute, lu dans les en-têtes de Groq.
+        self._tokens_left: int | None = None
+        self._tokens_reset_s = 0.0
+        self._seen_at = 0.0
 
-    def _post(self, payload: dict[str, Any]) -> httpx.Response:
-        for attempt in range(2):
+    @staticmethod
+    def _duration_s(value: str | None) -> float:
+        """« 46.98s », « 4m19.2s », « 120ms » ou « 7 » → secondes."""
+        if not value:
+            return 0.0
+        total, found = 0.0, False
+        for amount, unit in re.findall(r"(\d+(?:\.\d+)?)(ms|h|m|s)?", value):
+            found = True
+            total += float(amount) * {"ms": 0.001, "h": 3600, "m": 60}.get(unit, 1)
+        return total if found else 0.0
+
+    def _remember_limits(self, response: httpx.Response) -> None:
+        left = response.headers.get("x-ratelimit-remaining-tokens")
+        if left is not None and left.isdigit():
+            self._tokens_left = int(left)
+            self._tokens_reset_s = self._duration_s(
+                response.headers.get("x-ratelimit-reset-tokens")
+            )
+            self._seen_at = time.monotonic()
+
+    def _pace(self, needed: int) -> None:
+        """Attend la remise à zéro de la fenêtre si le lot suivant n'y tient pas."""
+        if self._tokens_left is None or self._tokens_left >= needed:
+            return
+        wait = self._tokens_reset_s - (time.monotonic() - self._seen_at)
+        if 0 < wait <= self.MAX_WAIT_S:
+            self._sleep(wait + 0.5)
+            self._tokens_left = None
+
+    def _post(self, payload: dict[str, Any], needed: int) -> httpx.Response:
+        self._pace(needed)
+        for attempt in range(1, self.MAX_ATTEMPTS + 1):
             try:
                 response = self._client.post("/chat/completions", json=payload)
             except httpx.HTTPError as exc:
                 raise LlmError(f"{type(exc).__name__} : {exc}") from exc
-            if response.status_code != 429 or attempt:
+            self._remember_limits(response)
+            if response.status_code != 429 or attempt == self.MAX_ATTEMPTS:
                 return response
-            # Limite de débit de l'offre gratuite : une seule nouvelle tentative, si courte.
-            try:
-                wait = float(response.headers.get("retry-after", "inf"))
-            except ValueError:
-                wait = float("inf")
-            if wait > self.MAX_RETRY_WAIT_S:
+            # Limite de débit de l'offre gratuite : on attend la fenêtre suivante, si courte.
+            wait = self._duration_s(response.headers.get("retry-after")) or self._tokens_reset_s
+            if not 0 < wait <= self.MAX_WAIT_S:
                 return response
-            self._sleep(wait)
+            self._sleep(wait + 0.5)
         return response
 
     def assess(self, system: SystemPrompt, user: str, items: list[LlmItem]) -> ProviderResponse:
@@ -169,12 +214,14 @@ class GroqProvider(LlmProvider):
                 {"role": "user", "content": user},
             ],
             "max_completion_tokens": self._max_tokens,
+            "reasoning_effort": self._reasoning,
             "response_format": {
                 "type": "json_schema",
                 "json_schema": {"name": "batch_output", "strict": True, "schema": self._schema},
             },
         }
-        response = self._post(payload)
+        needed = estimate_tokens(system.text) + estimate_tokens(user) + 300 * len(items)
+        response = self._post(payload, needed)
         if response.status_code == 429:
             raise LlmError("limite de débit Groq atteinte (429) : le lot passe en repli")
         if response.status_code >= 400:
@@ -266,7 +313,7 @@ def build_provider(
     if name == "anthropic":
         return AnthropicProvider(model, effort=effort, max_tokens=max_tokens, api_key=api_key)
     if name == "groq":
-        return GroqProvider(model, max_tokens=max_tokens, api_key=api_key)
+        return GroqProvider(model, max_tokens=max_tokens, api_key=api_key, effort=effort)
     if name == "fake":
         return FakeProvider()
     raise ValueError(f"fournisseur LLM inconnu : {name!r} (attendu : anthropic, groq ou fake)")

@@ -319,6 +319,7 @@ def test_groq_request_shape_and_usage() -> None:
     sent = json.loads(requests[0].content)
     assert requests[0].url.path.endswith("/chat/completions")
     assert sent["model"] == "openai/gpt-oss-20b"
+    assert sent["reasoning_effort"] == "low"  # réflexion courte : moins de jetons par minute
     # Prompt système d'abord et inchangé : c'est le préfixe que Groq met en cache.
     assert sent["messages"] == [
         {"role": "system", "content": system.text},
@@ -338,20 +339,48 @@ def test_groq_request_shape_and_usage() -> None:
     assert response.output.assessments[0].id == "a1"
 
 
-def test_groq_retries_once_on_short_rate_limit() -> None:
-    limited = httpx.Response(429, headers={"retry-after": "2"})
+def test_groq_waits_for_the_next_window_on_rate_limit() -> None:
+    limited = httpx.Response(429, headers={"retry-after": "20"})
     provider, requests, sleeps = groq_with(limited, groq_ok())
     provider.assess(load_system_prompt("score_v1"), "x", [item(1, id="a1")])
     assert len(requests) == 2
-    assert sleeps == [2.0]
+    assert sleeps == [20.5]
 
 
-def test_groq_long_rate_limit_falls_back_without_waiting() -> None:
-    provider, requests, sleeps = groq_with(httpx.Response(429, headers={"retry-after": "120"}))
+def test_groq_gives_up_after_too_many_attempts_or_too_long_a_wait() -> None:
+    provider, requests, sleeps = groq_with(httpx.Response(429, headers={"retry-after": "600"}))
     with pytest.raises(LlmError, match="429"):
         provider.assess(load_system_prompt("score_v1"), "x", [item(1, id="a1")])
     assert len(requests) == 1
     assert sleeps == []
+    limited = [httpx.Response(429, headers={"retry-after": "1"}) for _ in range(3)]
+    provider, requests, _ = groq_with(*limited)
+    with pytest.raises(LlmError, match="429"):
+        provider.assess(load_system_prompt("score_v1"), "x", [item(1, id="a1")])
+    assert len(requests) == GroqProvider.MAX_ATTEMPTS
+
+
+def test_groq_paces_calls_with_the_rate_limit_headers() -> None:
+    # Il ne reste que 500 jetons dans la fenêtre : le lot suivant attend sa remise à zéro.
+    nearly_spent = groq_ok()
+    nearly_spent.headers.update(
+        {"x-ratelimit-remaining-tokens": "500", "x-ratelimit-reset-tokens": "30s"}
+    )
+    provider, requests, sleeps = groq_with(nearly_spent, groq_ok())
+    system = load_system_prompt("score_v1")
+    provider.assess(system, "x", [item(1, id="a1")])
+    assert sleeps == []
+    provider.assess(system, "x", [item(2, id="a1")])
+    assert len(requests) == 2
+    assert len(sleeps) == 1
+    assert 29 < sleeps[0] <= 30.5
+
+
+@pytest.mark.parametrize(
+    ("value", "seconds"), [("46.987s", 46.987), ("4m19.2s", 259.2), ("120ms", 0.12), ("7", 7.0)]
+)
+def test_groq_reads_durations(value: str, seconds: float) -> None:
+    assert GroqProvider._duration_s(value) == pytest.approx(seconds)
 
 
 @pytest.mark.parametrize(
