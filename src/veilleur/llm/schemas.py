@@ -14,6 +14,7 @@ from typing import Literal, Self
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from veilleur.domain.models import OpportunityType
+from veilleur.text import fold
 
 TypeLiteral = Literal[
     "scheduled_event", "anniversary", "hot_news", "human_story", "trend", "highlight_day"
@@ -35,6 +36,38 @@ class AssessmentOut(BaseModel):
     needs_human: bool
     question: str | None
     manipulation_suspected: bool
+
+
+# Questions qui demandent ce que dit l'article ou plus de détails : le modèle ne voit qu'un
+# extrait, ces questions n'apportent rien à l'équipe. Elles ne sont jamais posées.
+CONTENT_REQUESTS = (
+    "contenu",
+    "que dit",
+    "de quoi parle",
+    "quels sont les details",
+    "plus de details",
+    "quel est le contexte",
+    "quel contexte",
+    "quelles sont les raisons",
+    "pourquoi",
+    "quel est l'impact",
+    "quel impact",
+    "comment affecte",
+    "expliquer",
+    "resume de l'article",
+)
+
+
+def is_actionable_question(question: str | None) -> bool:
+    """Une vraie question pour un humain : courte, interrogative, et pas une demande de contenu.
+
+    Les doutes légitimes (homonyme, contradiction, rumeur, date ambiguë) se formulent comme
+    une question fermée ; « que dit l'article ? » ou « pourquoi ? » n'en sont pas.
+    """
+    if not question or len(question.strip()) < 10 or "?" not in question:
+        return False
+    text = fold(question)
+    return not any(fold(pattern) in text for pattern in CONTENT_REQUESTS)
 
 
 class BatchOutput(BaseModel):
@@ -71,6 +104,9 @@ class Assessment(BaseModel):
         data = out.model_dump(exclude={"id"})
         if not data["sensitive"]:
             data["sensitive_reason"] = None
+        if not is_actionable_question(data["question"]):
+            # Question inutile : l'article est évalué normalement, sans déranger un humain.
+            data["needs_human"] = False
         if not data["needs_human"]:
             data["question"] = None
         return cls.model_validate(data)
