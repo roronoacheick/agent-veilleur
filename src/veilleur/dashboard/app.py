@@ -63,6 +63,7 @@ LIVE_EVENTS = {
     "opportunity",
     "question",
     "security_quarantine",
+    "source_collected",
     "run_started",
     "run_finished",
     "run_failed",
@@ -226,6 +227,47 @@ def create_app(
     @app.get("/api/costs")
     def costs() -> JSONResponse:
         return JSONResponse([asdict(p) for p in data.costs()])
+
+    @app.get("/api/funnel")
+    def funnel() -> JSONResponse:
+        return JSONResponse(data.funnel())
+
+    @app.get("/api/field")
+    def field(filters: Annotated[FeedFilters, Depends(filters_from)]) -> JSONResponse:
+        """Opportunités du terrain 3D : mêmes filtres que le flux, champs utiles seulement.
+
+        La surface suit la discipline filtrée ; le navigateur choisit le décor
+        (pelouse, parquet…) et retombe sur un terrain générique pour un sport inconnu.
+        """
+        themes = {t.id: t for t in data.themes(include_inactive=True)}
+        items = []
+        for o in data.opportunities(filters):
+            theme = themes.get(o.theme_id)
+            source = o.sources[0]
+            items.append(
+                {
+                    "id": o.id,
+                    "title": o.title,
+                    "type": o.type.value,
+                    "type_label": TYPE_LABELS.get(o.type.value, o.type.value),
+                    "score": o.score.total,
+                    "explanation": o.score.explanation,
+                    "sensitive": o.sensitive,
+                    "sensitive_reason": o.sensitive_reason,
+                    "theme": theme.slug if theme else None,
+                    "theme_name": theme.name if theme else None,
+                    "publisher": source.publisher,
+                    "url": str(source.url),
+                    "sources": len(o.sources),
+                    "event_date": o.event_date.isoformat() if o.event_date else None,
+                }
+            )
+        return JSONResponse({"surface": filters.theme or "all", "items": items})
+
+    @app.get("/api/graph")
+    def graph(filters: Annotated[FeedFilters, Depends(filters_from)]) -> JSONResponse:
+        """Graphe 3D des entités (clubs, joueurs, compétitions), mêmes filtres que le flux."""
+        return JSONResponse(data.graph(filters))
 
     # ─── Flux en direct (SSE) ───
 

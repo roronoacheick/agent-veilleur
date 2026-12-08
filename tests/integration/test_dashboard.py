@@ -175,6 +175,72 @@ def test_costs_endpoint_feeds_the_charts(client: TestClient) -> None:
     assert point["saved_tokens"] == 46000
 
 
+def test_funnel_accounts_for_every_collected_article(client: TestClient, state: StateStore) -> None:
+    state.begin_run("run-2", NOW, dry_run=False)
+    state.finish_run(
+        "run-2",
+        NOW,
+        {
+            "created": 3,
+            "duplicates": 1,
+            "funnel": {"collected": 113, "safe": 111, "candidates": 30},
+            "rejections": {
+                "security: injection suspectée (quarantaine)": 2,
+                "normalize: article trop ancien": 4,
+                "historique: déjà traité lors d'un run précédent": 10,
+                "prefilter: aucune entité suivie citée": 61,
+                "llm: reporté au prochain run (quota par run)": 5,
+                "llm: information à clarifier (question posée)": 1,
+                "llm: pas une accroche exploitable": 6,
+            },
+            "llm": {
+                "items_sent": 12,
+                "cost_usd": 0.0014,
+                "tokens": {"naive_input_estimate": 50000, "saved": 46000},
+            },
+        },
+    )
+    funnel = client.get("/api/funnel").json()
+    assert funnel["run_id"] == "run-2"
+    groups = {g["key"]: g["count"] for g in funnel["groups"]}
+    assert sum(groups.values()) == funnel["collected"] == 113
+    assert groups["quarantine"] == 2
+    assert groups["offtopic"] == 61
+    assert groups["created"] == 3
+    assert groups["merged"] == 113 - (2 + 4 + 10 + 61 + 5 + 1 + 6 + 1 + 3)
+    assert funnel["llm"]["sent"] == 12
+    assert funnel["llm"]["saved_ratio"] == pytest.approx(0.92)
+    assert funnel["gates"][5] == "LLM"
+
+
+def test_field_endpoint_follows_feed_filters(
+    client: TestClient, api: ApiClient, make_opportunity: Callable[..., OpportunityCreate]
+) -> None:
+    api.create_opportunity(make_opportunity(title="<b>Classique</b> PSG – OM dimanche soir"))
+    api.create_opportunity(
+        make_opportunity(
+            title="Décès d'un ancien gardien du club",
+            type="hot_news",
+            sensitive=True,
+            sensitive_reason="décès",
+        )
+    )
+    everything = client.get("/api/field").json()
+    assert everything["surface"] == "all"
+    assert {i["type"] for i in everything["items"]} == {"scheduled_event", "hot_news"}
+    item = next(i for i in everything["items"] if i["sensitive"])
+    assert item["sensitive_reason"] == "décès"
+    assert item["theme"] == "football"
+    assert item["url"].startswith("https://")
+    # Données brutes : l'échappement se fait à l'affichage (textContent), pas ici.
+    assert any(i["title"].startswith("<b>") for i in everything["items"])
+
+    football = client.get("/api/field", params={"theme": "football", "sensitive": "hide"}).json()
+    assert football["surface"] == "football"
+    assert [i["sensitive"] for i in football["items"]] == [False]
+    assert client.get("/api/field", params={"theme": "curling"}).json()["items"] == []
+
+
 # ─── Actions humaines ───
 
 
@@ -272,3 +338,37 @@ def test_live_partial_embeds_escaped_json(client: TestClient) -> None:
     assert "</" not in payload  # impossible de fermer la balise script depuis les données
     events = json.loads(payload)
     assert events[0]["event"] == "security_quarantine"
+
+
+def test_radar_receives_source_scans_and_page_ships_it(client: TestClient) -> None:
+    from veilleur.dashboard.app import LIVE_EVENTS
+
+    # Le radar du bandeau s'allume sur ces événements du flux SSE.
+    assert {"source_collected", "opportunity", "security_quarantine"} <= LIVE_EVENTS
+    page = client.get("/").text
+    assert 'id="radar"' in page
+    assert client.get("/static/radar.js").status_code == 200
+
+
+def test_graph_links_entities_that_share_an_opportunity(
+    client: TestClient, api: ApiClient, make_opportunity: Callable[..., OpportunityCreate]
+) -> None:
+    api.create_opportunity(make_opportunity(title="Classique PSG – OM dimanche soir"))
+    api.create_opportunity(
+        make_opportunity(title="Le PSG prolonge son capitaine", entity_ids=[7], type="hot_news")
+    )
+    graph = client.get("/api/graph").json()
+    nodes = {n["id"]: n for n in graph["nodes"]}
+    assert graph["opportunities"] == 2
+    assert nodes["e7"]["count"] == 2
+    assert nodes["e8"]["count"] == 1
+    assert nodes["e7"]["best_score"] == 87
+    shared = [link for link in graph["links"] if link["kind"] == "shared"]
+    assert shared == [{"source": "e7", "target": "e8", "kind": "shared", "weight": 1}]
+    hub = nodes["t1"]
+    assert hub["type"] == "theme"
+    assert hub["count"] == 3
+    # Les filtres du flux s'appliquent : un type sans entité commune ne garde aucun lien.
+    filtered = client.get("/api/graph", params={"type": "hot_news"}).json()
+    assert [n["id"] for n in filtered["nodes"] if n["type"] != "theme"] == ["e7"]
+    assert all(link["kind"] == "theme" for link in filtered["links"])

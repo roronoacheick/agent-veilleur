@@ -13,8 +13,9 @@
       theme: {
         extend: {
           colors: {
-            night: "#070b14", panel: "#0d1422", edge: "#1c2638", muted: "#8a96ab",
-            pitch: "#b6ff3b", signal: "#38e1ff", amber: "#ffb020", alarm: "#ff4d5e",
+            night: "#030a0b", panel: "#08161a", edge: "#173236", muted: "#8aa6a3",
+            pitch: "#3ef0a6", signal: "#b48cff", amber: "#f5c04a", alarm: "#ff4d6d",
+            magenta: "#e45cff",
           },
           fontFamily: {
             display: ["Barlow Condensed", "sans-serif"],
@@ -28,19 +29,24 @@
   <link rel="stylesheet" href="/static/dashboard.css">
   <script src="https://unpkg.com/htmx.org@2.0.4/dist/htmx.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+  <script type="importmap">
+    {"imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+    }}
+  </script>
 </head>
 <body class="h-full bg-night text-slate-100 font-sans antialiased">
   <div class="scanlines pointer-events-none fixed inset-0 z-0"></div>
 
   <!-- ─── Bandeau ─── -->
-  <header class="relative z-10 border-b border-edge bg-night/90 backdrop-blur">
+  <header class="relative z-10 border-b border-edge bg-night/60 backdrop-blur-md">
     <div class="mx-auto flex max-w-[1600px] flex-wrap items-center gap-x-6 gap-y-3 px-4 py-3 sm:px-6">
       <div class="flex items-center gap-3">
-        <div class="grid h-9 w-9 place-items-center rounded-md border border-pitch/40 bg-pitch/10">
-          <svg viewBox="0 0 24 24" class="h-5 w-5 text-pitch" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18"/><circle cx="12" cy="12" r="3"/></svg>
-        </div>
+        <canvas id="radar" class="radar h-12 w-12" data-state="idle" role="img"
+                aria-label="Radar de veille : chaque source scannée, opportunité ou article piégé apparaît en écho"></canvas>
         <div>
-          <div class="font-display text-xl font-bold leading-none tracking-[0.18em] text-white">VEILLEUR</div>
+          <div class="brand font-display text-xl font-bold leading-none tracking-[0.18em] text-white">VEILLEUR</div>
           <div class="font-mono text-[10px] uppercase tracking-[0.3em] text-muted">salle de contrôle · v{{ version }}</div>
         </div>
       </div>
@@ -57,13 +63,14 @@
         </div>
         {% if can_run %}
         <button hx-post="/runs" hx-target="#runs" hx-swap="innerHTML"
-                class="group flex items-center gap-2 rounded-md border border-pitch/50 bg-pitch/10 px-4 py-2 font-display text-sm font-semibold uppercase tracking-[0.15em] text-pitch transition hover:bg-pitch hover:text-night focus:outline-none focus-visible:ring-2 focus-visible:ring-pitch">
+                class="glow-btn group flex items-center gap-2 rounded-md border border-pitch/50 bg-pitch/10 px-4 py-2 font-display text-sm font-semibold uppercase tracking-[0.15em] text-pitch transition hover:bg-pitch hover:text-night focus:outline-none focus-visible:ring-2 focus-visible:ring-pitch">
           <svg viewBox="0 0 24 24" class="h-4 w-4" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
           Lancer un run
         </button>
         {% endif %}
       </div>
     </div>
+    <div class="energy-line"></div>
     <!-- Bandeau défilant : dernières détections -->
     <div class="ticker border-t border-edge bg-panel/60">
       <div id="ticker" class="ticker-track font-mono text-xs text-muted">
@@ -77,6 +84,28 @@
     <section id="kpis" hx-get="/partials/kpis" hx-trigger="load, refresh, every 60s" aria-label="Indicateurs clés">
       <div class="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
         {% for _ in range(6) %}<div class="skeleton h-[104px]"></div>{% endfor %}
+      </div>
+    </section>
+
+    <!-- ─── Terrain 3D ─── -->
+    <section class="panel" aria-labelledby="field-title">
+      <header class="panel-head">
+        <h2 id="field-title" class="panel-title"><span class="tag">00</span> Le terrain</h2>
+        <span class="panel-hint">hauteur = score · couleur = famille · forme = type · rouge = sensible · clic = source</span>
+      </header>
+      <div id="field" class="field-stage relative h-[440px] md:h-[520px]">
+        <p id="field-caption" class="pointer-events-none absolute left-4 top-3 z-10 font-mono text-[11px] uppercase tracking-[0.2em] text-pitch"></p>
+        <ul id="field-legend" class="pointer-events-none absolute bottom-3 left-4 z-10 grid grid-cols-2 gap-x-4 gap-y-1 font-mono text-[10px] text-slate-300 sm:grid-cols-4" aria-label="Légende du terrain"></ul>
+        <div id="field-tip" class="field-tip pointer-events-none absolute left-0 top-0 z-20 w-72" hidden>
+          <div class="flex items-start justify-between gap-3">
+            <div data-tip="type" class="font-mono text-[10px] uppercase tracking-widest text-muted"></div>
+            <div data-tip="score" class="font-display text-2xl font-bold leading-none tabular-nums"></div>
+          </div>
+          <p data-tip="title" class="mt-1 text-sm font-semibold text-white"></p>
+          <p data-tip="why" class="mt-1 text-xs text-slate-300"></p>
+          <p data-tip="sensitive" class="mt-1 text-xs text-alarm"></p>
+          <p data-tip="source" class="mt-2 font-mono text-[10px] uppercase tracking-wider text-signal"></p>
+        </div>
       </div>
     </section>
 
@@ -137,11 +166,45 @@
       </div>
     </div>
 
+    <!-- ─── Entonnoir de sobriété : le dernier run, article par article ─── -->
+    <section class="panel" aria-labelledby="funnel-title">
+      <header class="panel-head">
+        <h2 id="funnel-title" class="panel-title"><span class="tag">04</span> Entonnoir de sobriété</h2>
+        <button id="funnel-replay" type="button" class="panel-link">rejouer</button>
+      </header>
+      <p id="funnel-headline" class="px-4 pt-3 font-mono text-[11px] text-slate-300"></p>
+      <div class="grid gap-4 p-4 lg:grid-cols-12">
+        <div class="field-stage relative h-[260px] lg:col-span-9">
+          <canvas id="funnel-canvas" class="h-full w-full" role="img" aria-label="Chaque article du dernier run traverse les portes de l'agent ; la plupart sont écartés avant le LLM"></canvas>
+        </div>
+        <ul id="funnel-legend" class="grid content-center gap-1.5 font-mono text-[11px] text-slate-300 lg:col-span-3" aria-label="Devenir des articles"></ul>
+      </div>
+    </section>
+
+    <!-- ─── Constellation des entités ─── -->
+    <section class="panel" aria-labelledby="graph-title">
+      <header class="panel-head">
+        <h2 id="graph-title" class="panel-title"><span class="tag">05</span> Constellation des entités</h2>
+        <span class="panel-hint">reliées quand elles partagent une opportunité · clic : filtrer le flux</span>
+      </header>
+      <div id="graph" class="field-stage relative h-[420px] md:h-[480px]">
+        <p id="graph-caption" class="pointer-events-none absolute left-4 top-3 z-10 font-mono text-[11px] uppercase tracking-[0.2em] text-pitch"></p>
+        <ul id="graph-legend" class="pointer-events-none absolute bottom-3 left-4 z-10 flex flex-wrap gap-x-4 gap-y-1 font-mono text-[10px] text-slate-300" aria-label="Légende du graphe"></ul>
+        <div id="graph-tip" class="field-tip pointer-events-none absolute left-0 top-0 z-20 w-72" hidden>
+          <p class="font-mono text-[10px] uppercase tracking-widest text-signal" data-tip="kind"></p>
+          <p class="mt-1 font-display text-lg font-semibold leading-tight text-white" data-tip="name"></p>
+          <p class="mt-1 font-mono text-[11px] text-pitch" data-tip="count"></p>
+          <p class="mt-2 text-xs leading-snug text-slate-300" data-tip="headline"></p>
+          <p class="mt-2 font-mono text-[10px] text-muted" data-tip="links"></p>
+        </div>
+      </div>
+    </section>
+
     <div class="grid gap-5 xl:grid-cols-12">
       <!-- ─── Coûts ─── -->
       <section class="panel xl:col-span-7" aria-labelledby="cost-title">
         <header class="panel-head">
-          <h2 id="cost-title" class="panel-title"><span class="tag">04</span> Sobriété : tokens et coût par run</h2>
+          <h2 id="cost-title" class="panel-title"><span class="tag">06</span> Sobriété : tokens et coût par run</h2>
           <button type="button" class="panel-link" onclick="toggleCostTable()" aria-controls="cost-table">tableau</button>
         </header>
         <div class="grid gap-4 p-4 md:grid-cols-5">
@@ -160,7 +223,7 @@
       <!-- ─── Frise des runs ─── -->
       <section class="panel xl:col-span-5" aria-labelledby="runs-title">
         <header class="panel-head">
-          <h2 id="runs-title" class="panel-title"><span class="tag">05</span> Frise des runs</h2>
+          <h2 id="runs-title" class="panel-title"><span class="tag">07</span> Frise des runs</h2>
           <span class="panel-hint">point de reprise SQLite</span>
         </header>
         <div id="runs" class="max-h-[340px] overflow-y-auto" hx-get="/partials/runs" hx-trigger="load, refresh, every 30s"></div>
@@ -171,7 +234,7 @@
       <!-- ─── Sécurité ─── -->
       <section class="panel xl:col-span-7" aria-labelledby="sec-title">
         <header class="panel-head">
-          <h2 id="sec-title" class="panel-title"><span class="tag">06</span> Sécurité</h2>
+          <h2 id="sec-title" class="panel-title"><span class="tag">08</span> Sécurité</h2>
           <span class="panel-hint">prompt injection · collecte refusée</span>
         </header>
         <div id="security" hx-get="/partials/security" hx-trigger="load, refresh, every 60s"></div>
@@ -180,7 +243,7 @@
       <!-- ─── Sources ─── -->
       <section class="panel xl:col-span-5" aria-labelledby="src-title">
         <header class="panel-head">
-          <h2 id="src-title" class="panel-title"><span class="tag">07</span> État des sources</h2>
+          <h2 id="src-title" class="panel-title"><span class="tag">09</span> État des sources</h2>
           <span class="panel-hint">dernier passage</span>
         </header>
         <div id="sources" hx-get="/partials/sources" hx-trigger="load, refresh, every 60s"></div>
@@ -190,7 +253,7 @@
     <!-- ─── Administration ─── -->
     <section class="panel" aria-labelledby="admin-title">
       <header class="panel-head">
-        <h2 id="admin-title" class="panel-title"><span class="tag">08</span> Disciplines et entités suivies</h2>
+        <h2 id="admin-title" class="panel-title"><span class="tag">10</span> Disciplines et entités suivies</h2>
         <span class="panel-hint">aucun code à modifier pour ajouter un sport</span>
       </header>
       <div id="admin" hx-get="/partials/admin" hx-trigger="load"></div>
@@ -202,5 +265,9 @@
   </main>
 
   <script src="/static/dashboard.js"></script>
+  <script type="module" src="/static/field.js"></script>
+  <script src="/static/funnel.js"></script>
+  <script src="/static/radar.js"></script>
+  <script type="module" src="/static/graph.js"></script>
 </body>
 </html>

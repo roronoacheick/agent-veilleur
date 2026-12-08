@@ -12,12 +12,49 @@ from collections import Counter
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from itertools import combinations
 from pathlib import Path
 from typing import Any
 
 from veilleur.api_client import ApiClient, ApiError
 from veilleur.domain import Entity, Opportunity, Question, Theme
 from veilleur.runtime import RunRecord, StateStore
+
+# Entonnoir de sobriété : portes successives et sort de chaque article.
+FUNNEL_GATES = ("Collecte", "Sécurité", "Fraîcheur", "Doublons", "Pertinence", "LLM", "Base")
+FUNNEL_FATES = (  # clé, libellé, porte où l'article sort, animation
+    ("quarantine", "piégés : quarantaine", 1, "quarantine"),
+    ("stale", "trop anciens ou incomplets", 2, "fall"),
+    ("merged", "doublons fusionnés", 3, "merge"),
+    ("seen", "déjà traités", 4, "fade"),
+    ("offtopic", "hors sujet", 4, "fall"),
+    ("weak", "score trop faible", 4, "fall"),
+    ("deferred", "reportés (quota LLM)", 5, "wait"),
+    ("question", "questions à un humain", 5, "question"),
+    ("dropped", "écartés par le LLM", 5, "fall"),
+    ("known", "déjà en base", 6, "fade"),
+    ("created", "opportunités créées", 6, "arrive"),
+)
+
+
+def _fate(reason: str) -> str:
+    stage = reason.split(":", 1)[0]
+    if stage == "security":
+        return "quarantine"
+    if stage == "historique":
+        return "seen"
+    if stage == "prefilter":
+        return "offtopic"
+    if stage == "scoring":
+        return "weak"
+    if stage == "llm":
+        if "reporté" in reason:
+            return "deferred"
+        if "question" in reason:
+            return "question"
+        return "dropped"
+    return "stale"  # normalisation : trop ancien, sans date, événement passé…
+
 
 # ─── Journal de confiance ────────────────────────────────────────
 
@@ -251,6 +288,109 @@ class DashboardData:
         return view
 
     # ─── Runs et coûts ───
+
+    def funnel(self) -> dict[str, Any] | None:
+        """Devenir de chaque article du dernier run réel : de la collecte à la base.
+
+        Chaque article reçoit un sort (quarantaine, doublon, hors sujet…) tiré du
+        résumé du run ; la somme des sorts vaut toujours le nombre d'articles collectés.
+        Les doublons fusionnés absorbent l'écart entre articles et sujets regroupés.
+        """
+        run = next(
+            (
+                r
+                for r in self.state.recent_runs(30)
+                if not r.dry_run
+                and r.status in ("completed", "resumed")
+                and r.summary.get("funnel")
+            ),
+            None,
+        )
+        if run is None:
+            return None
+        summary = run.summary
+        funnel = summary["funnel"]
+        collected = int(funnel.get("collected", 0))
+        counts: Counter[str] = Counter()
+        for reason, count in (summary.get("rejections") or {}).items():
+            counts[_fate(reason)] += int(count)
+        counts["known"] += int(summary.get("duplicates") or 0)
+        counts["created"] += int(summary.get("created") or 0)
+        counts["merged"] = max(0, collected - sum(counts.values()))
+        llm = summary.get("llm") or {}
+        tokens = llm.get("tokens") or {}
+        naive = tokens.get("naive_input_estimate") or 0
+        return {
+            "run_id": run.run_id,
+            "label": f"{run.started_at:%d/%m %H:%M}",
+            "collected": collected,
+            "gates": list(FUNNEL_GATES),
+            "groups": [
+                {"key": key, "label": label, "gate": gate, "fate": fate, "count": counts[key]}
+                for key, label, gate, fate in FUNNEL_FATES
+                if counts[key]
+            ],
+            "llm": {
+                "sent": int(llm.get("items_sent") or 0),
+                "cached": int(llm.get("items_from_cache") or 0),
+                "cost_usd": float(llm.get("cost_usd") or 0),
+                "saved_ratio": (tokens.get("saved") or 0) / naive if naive else None,
+            },
+        }
+
+    def graph(self, filters: FeedFilters) -> dict[str, Any]:
+        """Graphe des entités : un nœud par entité citée, un lien quand deux entités
+        partagent une opportunité. Chaque entité est aussi rattachée à sa discipline,
+        qui sert de point d'ancrage. Rien n'est déduit : tout vient des entity_ids."""
+        opportunities = self.opportunities(filters, limit=500)
+        try:
+            entities = {e.id: e for e in self.api.list_entities(active_only=False)}
+        except ApiError:
+            entities = {}
+        themes = {t.id: t for t in self.themes(include_inactive=True)}
+        mentions: Counter[int] = Counter()
+        best: dict[int, Opportunity] = {}
+        pairs: Counter[tuple[int, int]] = Counter()
+        for o in opportunities:
+            ids = sorted({i for i in o.entity_ids if i in entities})
+            for i in ids:
+                mentions[i] += 1
+                if i not in best or o.score.total > best[i].score.total:
+                    best[i] = o
+            pairs.update(combinations(ids, 2))
+
+        nodes: list[dict[str, Any]] = []
+        links: list[dict[str, Any]] = []
+        hubs: Counter[int] = Counter()
+        for i, count in mentions.items():
+            entity, top = entities[i], best[i]
+            hubs[entity.theme_id] += count
+            nodes.append(
+                {
+                    "id": f"e{i}",
+                    "name": entity.name,
+                    "type": entity.type,
+                    "theme": themes[entity.theme_id].slug if entity.theme_id in themes else None,
+                    "count": count,
+                    "best_score": top.score.total,
+                    "headline": top.title,
+                }
+            )
+            links.append({"source": f"t{entity.theme_id}", "target": f"e{i}", "kind": "theme"})
+        for theme_id, count in hubs.items():
+            theme = themes.get(theme_id)
+            nodes.append(
+                {
+                    "id": f"t{theme_id}",
+                    "name": theme.name if theme else f"discipline {theme_id}",
+                    "type": "theme",
+                    "theme": theme.slug if theme else None,
+                    "count": count,
+                }
+            )
+        for (a, b), weight in pairs.items():
+            links.append({"source": f"e{a}", "target": f"e{b}", "kind": "shared", "weight": weight})
+        return {"nodes": nodes, "links": links, "opportunities": len(opportunities)}
 
     def runs(self, limit: int = 30) -> list[RunRecord]:
         return self.state.recent_runs(limit)

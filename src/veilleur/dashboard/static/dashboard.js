@@ -15,10 +15,13 @@
   tick(); setInterval(tick, 1000);
 
   // ─── Rafraîchissement des panneaux ───
-  const refresh = (...ids) => ids.forEach((id) => {
-    const el = document.getElementById(id);
-    if (el) htmx.trigger(el, "refresh");
-  });
+  const refresh = (...ids) => {
+    ids.forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) htmx.trigger(el, "refresh");
+    });
+    if (ids.includes("feed")) { window.veilleurField?.refresh(); window.veilleurGraph?.refresh(); }
+  };
   document.body.addEventListener("themes-changed", () => refresh("kpis", "feed"));
 
   // ─── Journal en direct ───
@@ -109,6 +112,7 @@
   source.onerror = () => setState("err", "reconnexion…");
   const on = (name, handler) => source.addEventListener(name, (msg) => {
     let ev; try { ev = JSON.parse(msg.data); } catch { return; }
+    document.dispatchEvent(new CustomEvent("veilleur:event", { detail: { name, data: ev } }));
     pushLive(ev, true);
     handler(ev);
   });
@@ -124,18 +128,20 @@
   on("question", () => debounced("questions", "kpis"));
   on("security_quarantine", () => debounced("security", "kpis"));
   on("run_started", () => refresh("runs"));
+  on("source_collected", () => {}); // écho sur le radar uniquement
   ["run_finished", "run_failed", "run_resumed"].forEach((n) => on(n, () => {
     refresh("runs", "kpis", "feed", "security", "sources", "questions");
     loadCharts();
+    window.veilleurFunnel?.refresh();
   }));
 
-  // ─── Graphiques (palette catégorielle validée sur fond sombre) ───
+  // ─── Graphiques (palette cosmique validée : daltonisme et contraste sur #08161a) ───
   const SERIES = [
-    { key: "input_tokens", label: "Entrée", color: "#338ced" },
-    { key: "output_tokens", label: "Sortie", color: "#e76624" },
-    { key: "cache_tokens", label: "Lus en cache", color: "#00a888" },
+    { key: "input_tokens", label: "Entrée", color: "#9466ff" },
+    { key: "output_tokens", label: "Sortie", color: "#c98a20" },
+    { key: "cache_tokens", label: "Lus en cache", color: "#14b27b" },
   ];
-  const TEXT = "#c3ccda", GRID = "rgba(138,150,171,0.12)", SURFACE = "#0d1422";
+  const TEXT = "#c4d6d2", GRID = "rgba(138,166,163,0.12)", SURFACE = "#08161a";
   Chart.defaults.color = TEXT;
   Chart.defaults.font.family = "Inter, system-ui, sans-serif";
   Chart.defaults.font.size = 11;
@@ -144,7 +150,7 @@
     interaction: { mode: "index", intersect: false },
     plugins: {
       legend: { display: stacked, position: "bottom", labels: { boxWidth: 10, boxHeight: 10, usePointStyle: true, pointStyle: "rectRounded", padding: 14 } },
-      tooltip: { backgroundColor: "#111a2b", borderColor: "#1c2638", borderWidth: 1, titleFont: { family: "JetBrains Mono" }, bodyFont: { family: "JetBrains Mono" }, padding: 10 },
+      tooltip: { backgroundColor: "#0c2026", borderColor: "#173236", borderWidth: 1, titleFont: { family: "JetBrains Mono" }, bodyFont: { family: "JetBrains Mono" }, padding: 10 },
     },
     scales: {
       x: { stacked, grid: { display: false }, ticks: { maxRotation: 0, autoSkip: true, maxTicksLimit: 6 } },
@@ -160,7 +166,7 @@
     try { points = await (await fetch("/api/costs")).json(); } catch { return; }
     const labels = points.map((p) => p.label);
     const tokenSets = SERIES.map((s) => ({ label: s.label, data: points.map((p) => p[s.key]), ...bar(s.color) }));
-    const costSet = [{ label: "Coût (USD)", data: points.map((p) => p.cost_usd), ...bar("#338ced") }];
+    const costSet = [{ label: "Coût (USD)", data: points.map((p) => p.cost_usd), ...bar("#9466ff") }];
     if (tokensChart) {
       tokensChart.data.labels = labels; tokensChart.data.datasets = tokenSets; tokensChart.update();
       costChart.data.labels = labels; costChart.data.datasets = costSet; costChart.update();

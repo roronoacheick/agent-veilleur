@@ -1,38 +1,59 @@
-/* Salle de contrôle : panneaux sombres, accents « pelouse » et tableau d'affichage. */
+/* Salle de contrôle, DA « cosmique » : espace profond, nébuleuse émeraude, énergie violette, or. */
 :root {
-  --night: #070b14;
-  --panel: #0d1422;
-  --edge: #1c2638;
-  --muted: #8a96ab;
-  --pitch: #b6ff3b;
-  --signal: #38e1ff;
-  --amber: #ffb020;
-  --alarm: #ff4d5e;
+  --night: #030a0b;
+  --panel: #08161a;
+  --edge: #173236;
+  --muted: #8aa6a3;
+  --pitch: #3ef0a6;   /* émeraude de la nébuleuse : accent principal */
+  --signal: #b48cff;  /* violet électrique : accent secondaire */
+  --amber: #f5c04a;   /* or : coût, avertissements */
+  --alarm: #ff4d6d;   /* rouge réservé aux alertes */
+  --magenta: #e45cff;
   color-scheme: dark;
 }
 
 body {
   background:
-    radial-gradient(1200px 600px at 85% -10%, rgba(56, 225, 255, 0.07), transparent 60%),
-    radial-gradient(900px 500px at -10% 10%, rgba(182, 255, 59, 0.05), transparent 60%),
-    var(--night);
+    radial-gradient(700px 420px at 72% 8%, rgba(148, 102, 255, 0.38), transparent 65%),
+    radial-gradient(520px 360px at 80% 14%, rgba(228, 92, 255, 0.16), transparent 60%),
+    radial-gradient(1000px 640px at 8% -6%, rgba(62, 240, 166, 0.30), transparent 62%),
+    radial-gradient(900px 520px at 30% 48%, rgba(20, 178, 123, 0.16), transparent 65%),
+    radial-gradient(1100px 700px at 95% 85%, rgba(62, 240, 166, 0.14), transparent 60%),
+    radial-gradient(900px 600px at 0% 100%, rgba(148, 102, 255, 0.14), transparent 60%),
+    linear-gradient(180deg, #04110f 0%, #030a0b 60%, #050b14 100%);
+  background-attachment: fixed;
 }
 
+/* Champ d'étoiles (remplace les lignes de balayage) */
 .scanlines {
-  background: repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.012) 0 1px, transparent 1px 3px);
+  background-image:
+    radial-gradient(1px 1px at 12% 18%, rgba(255, 255, 255, 0.55), transparent 60%),
+    radial-gradient(1px 1px at 68% 32%, rgba(255, 255, 255, 0.45), transparent 60%),
+    radial-gradient(1.5px 1.5px at 38% 72%, rgba(180, 140, 255, 0.55), transparent 60%),
+    radial-gradient(1px 1px at 84% 84%, rgba(255, 255, 255, 0.35), transparent 60%),
+    radial-gradient(1.5px 1.5px at 22% 56%, rgba(62, 240, 166, 0.45), transparent 60%),
+    radial-gradient(1px 1px at 92% 12%, rgba(255, 255, 255, 0.4), transparent 60%);
+  background-size: 360px 360px;
+  opacity: 1;
 }
 
 .panel {
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.02), transparent 120px), var(--panel);
+  background: linear-gradient(180deg, rgba(62, 240, 166, 0.035), transparent 140px), rgba(6, 20, 22, 0.66);
   border: 1px solid var(--edge);
   border-radius: 10px;
   overflow: hidden;
-  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.3), 0 18px 40px -24px rgba(0, 0, 0, 0.8);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35), 0 18px 40px -24px rgba(0, 0, 0, 0.9),
+    0 0 40px -28px rgba(148, 102, 255, 0.6);
+  backdrop-filter: blur(10px) saturate(1.2);
+  transition: border-color 0.25s, box-shadow 0.25s;
 }
+.panel:hover { border-color: rgba(180, 140, 255, 0.35);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35), 0 18px 40px -24px rgba(0, 0, 0, 0.9),
+    0 0 48px -22px rgba(148, 102, 255, 0.7); }
 .panel-head {
   display: flex; align-items: center; justify-content: space-between; gap: 1rem;
   padding: 0.7rem 1rem; border-bottom: 1px solid var(--edge);
-  background: rgba(255, 255, 255, 0.015);
+  background: linear-gradient(90deg, rgba(62, 240, 166, 0.06), rgba(148, 102, 255, 0.05) 60%, transparent);
 }
 .panel-title {
   display: flex; align-items: center; gap: 0.6rem;
@@ -45,7 +66,7 @@ body {
   letter-spacing: 0.15em; color: var(--signal); }
 .panel-link:hover { text-decoration: underline; }
 .tag { font-family: "JetBrains Mono", monospace; font-size: 10px; color: var(--pitch);
-  border: 1px solid rgba(182, 255, 59, 0.35); border-radius: 4px; padding: 1px 5px; letter-spacing: 0.1em; }
+  border: 1px solid rgba(62, 240, 166, 0.35); border-radius: 4px; padding: 1px 5px; letter-spacing: 0.1em; }
 .chart-title { font-family: "JetBrains Mono", monospace; font-size: 11px; color: var(--muted);
   letter-spacing: 0.12em; text-transform: uppercase; margin-bottom: 0.5rem; }
 
@@ -53,19 +74,19 @@ body {
   background: var(--night); border: 1px solid var(--edge); border-radius: 6px; color: #e2e8f0;
   padding: 0.45rem 0.6rem; font-size: 0.8rem; width: 100%;
 }
-.field:focus { outline: none; border-color: var(--signal); box-shadow: 0 0 0 2px rgba(56, 225, 255, 0.2); }
+.field:focus { outline: none; border-color: var(--signal); box-shadow: 0 0 0 2px rgba(180, 140, 255, 0.2); }
 .btn {
   border: 1px solid var(--edge); border-radius: 6px; padding: 0.4rem 0.8rem; font-size: 0.75rem;
   font-family: "JetBrains Mono", monospace; text-transform: uppercase; letter-spacing: 0.1em;
   color: #e2e8f0; background: rgba(255, 255, 255, 0.03);
 }
 .btn:hover { border-color: var(--signal); color: var(--signal); }
-.btn-pitch { border-color: rgba(182, 255, 59, 0.5); color: var(--pitch); }
+.btn-pitch { border-color: rgba(62, 240, 166, 0.5); color: var(--pitch); }
 .btn-pitch:hover { background: var(--pitch); color: var(--night); }
 
 .skeleton {
   border-radius: 8px; border: 1px solid var(--edge);
-  background: linear-gradient(90deg, var(--panel) 0%, #131c2e 50%, var(--panel) 100%);
+  background: linear-gradient(90deg, var(--panel) 0%, #0e2228 50%, var(--panel) 100%);
   background-size: 200% 100%; animation: shimmer 1.4s infinite;
 }
 @keyframes shimmer { to { background-position: -200% 0; } }
@@ -73,27 +94,31 @@ body {
 /* Tableau d'affichage */
 .score-tile {
   position: relative; border: 1px solid var(--edge); border-radius: 10px; padding: 0.85rem 1rem;
-  background: linear-gradient(160deg, #101a2c, var(--panel));
+  background: linear-gradient(160deg, rgba(20, 60, 56, 0.55), rgba(10, 24, 30, 0.7));
+  backdrop-filter: blur(10px);
+  box-shadow: 0 0 30px -20px rgba(148, 102, 255, 0.8);
   overflow: hidden;
 }
 .score-tile::after {
   content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 2px;
-  background: var(--accent, var(--pitch)); opacity: 0.8;
+  background: var(--accent, var(--pitch)); opacity: 0.9;
+  box-shadow: 0 0 12px var(--accent, var(--pitch));
 }
 .digits { font-family: "Barlow Condensed", sans-serif; font-weight: 700; font-size: 2.4rem;
-  line-height: 1; font-variant-numeric: tabular-nums; color: #fff; letter-spacing: 0.02em; }
+  line-height: 1; font-variant-numeric: tabular-nums; color: #fff; letter-spacing: 0.02em;
+  text-shadow: 0 0 18px rgba(180, 140, 255, 0.35); }
 
 /* Barres de score dans les cartes */
-.meter { height: 4px; border-radius: 4px; background: #1a2436; overflow: hidden; }
+.meter { height: 4px; border-radius: 4px; background: #123036; overflow: hidden; }
 .meter > span { display: block; height: 100%; border-radius: 4px; background: var(--signal); }
 
 /* Pastille « en direct » */
-#live-badge[data-state="on"] { color: var(--pitch); border-color: rgba(182, 255, 59, 0.4); }
-#live-badge[data-state="on"] .live-dot { background: var(--pitch); box-shadow: 0 0 0 0 rgba(182, 255, 59, 0.7);
+#live-badge[data-state="on"] { color: var(--pitch); border-color: rgba(62, 240, 166, 0.4); }
+#live-badge[data-state="on"] .live-dot { background: var(--pitch); box-shadow: 0 0 0 0 rgba(62, 240, 166, 0.7);
   animation: pulse 1.6s infinite; }
-#live-badge[data-state="err"] { color: var(--amber); border-color: rgba(255, 176, 32, 0.4); }
+#live-badge[data-state="err"] { color: var(--amber); border-color: rgba(245, 192, 74, 0.4); }
 #live-badge[data-state="err"] .live-dot { background: var(--amber); }
-@keyframes pulse { 70% { box-shadow: 0 0 0 8px rgba(182, 255, 59, 0); } 100% { box-shadow: 0 0 0 0 rgba(182, 255, 59, 0); } }
+@keyframes pulse { 70% { box-shadow: 0 0 0 8px rgba(62, 240, 166, 0); } 100% { box-shadow: 0 0 0 0 rgba(62, 240, 166, 0); } }
 
 /* Bandeau défilant */
 .ticker { overflow: hidden; white-space: nowrap; }
@@ -102,7 +127,7 @@ body {
 @keyframes ticker { from { transform: translateX(0); } to { transform: translateX(-50%); } }
 
 .flash { animation: flash 1.8s ease-out; }
-@keyframes flash { from { background: rgba(182, 255, 59, 0.14); } to { background: transparent; } }
+@keyframes flash { from { background: rgba(62, 240, 166, 0.14); } to { background: transparent; } }
 
 .htmx-request.htmx-indicator, .htmx-request .htmx-indicator { opacity: 1; }
 
@@ -111,11 +136,32 @@ body {
 }
 
 ::-webkit-scrollbar { width: 8px; height: 8px; }
-::-webkit-scrollbar-thumb { background: #1f2a3e; border-radius: 8px; }
+::-webkit-scrollbar-thumb { background: #1d3a3d; border-radius: 8px; }
 ::-webkit-scrollbar-track { background: transparent; }
 
 /* Petits écrans : un élément de grille ne s'élargit jamais au-delà de sa colonne. */
 .grid > * { min-width: 0; }
 @media (max-width: 639px) {
   .panel-hint { display: none; }
+}
+
+/* Liseré d'énergie sous l'en-tête : émeraude → violet → magenta */
+.energy-line { height: 2px; background: linear-gradient(90deg, transparent, var(--pitch) 20%,
+  var(--signal) 55%, var(--magenta) 80%, transparent); box-shadow: 0 0 14px rgba(148, 102, 255, 0.7); }
+.brand { text-shadow: 0 0 16px rgba(62, 240, 166, 0.45); }
+.glow-btn { box-shadow: 0 0 18px -4px rgba(62, 240, 166, 0.55); }
+.glow-btn:hover { box-shadow: 0 0 26px -2px rgba(62, 240, 166, 0.8); }
+@media (prefers-reduced-motion: reduce) { .panel { transition: none; } }
+
+/* Radar de veille (bandeau) */
+.radar { display: block; border-radius: 9999px; filter: drop-shadow(0 0 10px rgba(62, 240, 166, 0.35)); }
+.radar[data-state="run"] { filter: drop-shadow(0 0 14px rgba(62, 240, 166, 0.75)); }
+
+/* Terrain 3D */
+.field-stage { background: radial-gradient(ellipse at 50% 35%, rgba(62, 240, 166, 0.08), transparent 70%); }
+.field-stage canvas { display: block; width: 100%; height: 100%; cursor: grab; touch-action: pan-y; }
+.field-tip {
+  padding: 0.7rem 0.8rem; border-radius: 10px; border: 1px solid rgba(180, 140, 255, 0.45);
+  background: rgba(6, 20, 22, 0.9); backdrop-filter: blur(8px);
+  box-shadow: 0 0 30px -10px rgba(148, 102, 255, 0.7);
 }
