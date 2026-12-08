@@ -84,6 +84,17 @@ sources:
     reliability: 0.95
     params: {path: calendar.yaml, lookahead_days: 14}
 
+  # Anniversaires des entités suivies (fondation d'un club, naissance d'un joueur),
+  # calculés depuis leurs métadonnées en base : founded / born (AAAA-MM-JJ) + source_url.
+  # Aucune requête réseau : la date et sa source sont saisies et vérifiées en base.
+  - id: anniversaires-entites
+    name: Anniversaires des entités suivies
+    kind: entity_anniversaries
+    themes: ["*"]
+    language: fr
+    reliability: 0.9
+    params: {lookahead_days: 14}
+
   # Matchs à venir (clé de test publique : 3 matchs par jour et par ligue).
   # IDs : 4334 Ligue 1, 4480 Ligue des champions, 4423 LNB Élite, 4387 NBA, 4430 Top 14.
   - id: thesportsdb-football

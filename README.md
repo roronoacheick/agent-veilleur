@@ -176,6 +176,7 @@ source ou une discipline revient à ajouter une entrée, sans toucher au code.
 |---|---|---|
 | `rss` | L'Équipe (foot, basket, rugby), BBC Sport | Actualité chaude |
 | `calendar` | [`config/calendar.yaml`](config/calendar.yaml) | Journées thématiques et anniversaires, chacun avec sa source |
+| `entity_anniversaries` | Métadonnées des entités suivies, en base | Anniversaires de fondation d'un club (`founded`) ou de naissance d'un joueur (`born`), avec leur `source_url`. Sans date exacte ou sans source : rien |
 | `thesportsdb` | TheSportsDB (clé de test publique) | Matchs à venir avec leur **vraie date** |
 | `football_data` | football-data.org (clé gratuite à fournir) | Calendrier officiel plus complet |
 | `wikipedia_top` | Pages Wikipédia les plus vues la veille | Tendances mesurées (audience réelle) |
@@ -278,7 +279,7 @@ Tout ce qui varie d'un environnement à l'autre passe par des variables d'enviro
 | [`config/sources.yaml`](config/sources.yaml) | Sources, discipline couverte, fiabilité, paramètres |
 | [`config/pipeline.yaml`](config/pipeline.yaml) | Seuils, poids du score, LLM, budget, planificateur |
 | [`config/security.yaml`](config/security.yaml) | Motifs d'injection et leurs poids |
-| [`config/calendar.yaml`](config/calendar.yaml) | Journées thématiques sourcées |
+| [`config/calendar.yaml`](config/calendar.yaml) | Journées thématiques et anniversaires de matchs historiques (`since`), tous sourcés |
 
 ## Structure du dépôt
 

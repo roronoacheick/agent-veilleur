@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from datetime import date
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -16,6 +16,7 @@ from veilleur.collectors import (
     CalendarCollector,
     CollectContext,
     CollectorRegistry,
+    EntityAnniversaryCollector,
     FootballDataCollector,
     TheSportsDbCollector,
     WikipediaTopCollector,
@@ -128,6 +129,102 @@ def test_project_calendar_file_is_valid_and_sourced(ctx: CollectContext) -> None
     assert result.errors == []
     assert result.items
     assert all(i.url.startswith("https://") for i in result.items)
+
+
+def test_calendar_anniversary_counts_the_years_itself(tmp_path: Path, ctx: CollectContext) -> None:
+    config_dir = write_calendar(
+        tmp_path,
+        [
+            calendar_event(
+                id="finale",
+                title="Victoire en finale",
+                month_day=None,
+                since="2016-12-10",
+                type="anniversary",
+            )
+        ],
+    )
+    result = CalendarCollector(config_dir).collect(
+        source(kind="calendar", params={"lookahead_days": 14}), ctx
+    )
+    [item] = result.items
+    assert item.event_date == date(2026, 12, 10)
+    assert item.title == "10 ans : Victoire en finale"
+    assert "10e anniversaire (10/12/2016)" in item.summary
+    assert item.type_hint is OpportunityType.ANNIVERSARY
+    assert item.popularity == 0.85  # anniversaire rond : meilleure accroche
+
+
+@pytest.mark.parametrize(
+    "event",
+    [
+        {"since": "2016-12-10", "type": "highlight_day"},  # since réservé aux anniversaires
+        {"since": "2016-12-10", "type": "anniversary", "month_day": "12-10"},  # deux dates
+    ],
+)
+def test_calendar_rejects_ambiguous_anniversaries(
+    tmp_path: Path, ctx: CollectContext, event: dict[str, Any]
+) -> None:
+    config_dir = write_calendar(tmp_path, [calendar_event(**{"month_day": None, **event})])
+    result = CalendarCollector(config_dir).collect(source(kind="calendar"), ctx)
+    assert result.items == []
+    assert "calendrier illisible" in result.errors[0]
+
+
+# ─── Anniversaires des entités suivies (métadonnées en base) ───
+
+
+def test_entity_birthdays_come_from_tracked_entities(ctx: CollectContext) -> None:
+    # Données de démarrage : Mbappé (né le 20/12/1998) a une date exacte et sa source ;
+    # le Stade rennais (fondé un 10 mars) est hors fenêtre ; le PSG n'a qu'une année.
+    result = EntityAnniversaryCollector().collect(
+        source(kind="entity_anniversaries", params={"lookahead_days": 14}), ctx
+    )
+    assert result.errors == []
+    [item] = result.items
+    assert item.title == "Kylian Mbappé fête ses 28 ans"
+    assert item.event_date == date(2026, 12, 20)
+    assert item.url == "https://fr.wikipedia.org/wiki/Kylian_Mbapp%C3%A9"
+    assert item.publisher == "Wikipédia"
+    assert item.type_hint is OpportunityType.ANNIVERSARY
+    assert "28e anniversaire de la naissance" in item.summary
+
+
+def test_entity_anniversary_needs_an_exact_date_and_a_source(
+    api: ApiClient, ctx: CollectContext
+) -> None:
+    from veilleur.domain.models import Entity
+
+    football = ctx.themes[0]
+    unsourced = Entity(
+        id=99,
+        theme_id=football.id,
+        type="club",
+        name="Club sans source",
+        metadata={"founded": "1926-12-12"},
+    )
+    year_only = Entity(
+        id=98,
+        theme_id=football.id,
+        type="club",
+        name="Club sans jour",
+        metadata={"founded": "1926", "source_url": "https://example.org/club"},
+    )
+    founded = Entity(
+        id=97,
+        theme_id=football.id,
+        type="club",
+        name="Club centenaire",
+        metadata={"founded": "1926-12-12", "source_url": "https://example.org/club"},
+    )
+    local = CollectContext(ctx.themes, {football.id: [unsourced, year_only, founded]}, NOW)
+    result = EntityAnniversaryCollector().collect(
+        source(kind="entity_anniversaries", params={"lookahead_days": 14}), local
+    )
+    [item] = result.items
+    assert item.title == "Club centenaire fête ses 100 ans d'existence"
+    assert item.popularity == 1.0
+    assert item.publisher == "example.org"
 
 
 # ─── TheSportsDB ───
@@ -359,3 +456,36 @@ def test_rss_and_unknown_kinds_still_need_a_url() -> None:
     with pytest.raises(ValueError, match="url"):
         source(kind="rss")
     source(kind="calendar")  # fichier local : pas d'URL
+
+
+def test_birthday_of_a_tracked_player_becomes_an_anniversary_opportunity(
+    api: ApiClient,
+) -> None:
+    # À J-2 de son anniversaire, la naissance de Mbappé (date et source en base) devient
+    # une opportunité datée, typée « anniversaire » et sourcée : sans ligne de code dédiée.
+    registry = CollectorRegistry([EntityAnniversaryCollector()])
+    sources = SourcesFile.model_validate(
+        {
+            "version": 1,
+            "sources": [
+                {
+                    "id": "anniv",
+                    "name": "Anniversaires",
+                    "kind": "entity_anniversaries",
+                    "themes": ["*"],
+                    "reliability": 0.9,
+                }
+            ],
+        }
+    )
+    two_days_before = datetime(2026, 12, 18, 9, 0, tzinfo=UTC)
+    report = Pipeline(
+        api, sources, pipeline_config(), registry, clock=lambda: two_days_before
+    ).run_once()
+    assert report.errors == []
+    [opportunity] = api.list_opportunities()
+    assert opportunity.title == "Kylian Mbappé fête ses 28 ans"
+    assert opportunity.type is OpportunityType.ANNIVERSARY
+    assert opportunity.event_date == date(2026, 12, 20)
+    assert str(opportunity.sources[0].url) == "https://fr.wikipedia.org/wiki/Kylian_Mbapp%C3%A9"
+    assert "événement dans 2 j" in opportunity.score.explanation

@@ -4,6 +4,10 @@ temps forts connus à l'avance.
 Chaque entrée DOIT citer une source (règle 4 : rien d'inventé). L'événement n'est
 proposé que lorsqu'il approche (``lookahead_days``), pour laisser le temps de
 préparer un contenu sans inonder la base.
+
+Un anniversaire se déclare avec ``since`` (date de l'événement d'origine) : l'agent
+calcule lui-même le nombre d'années (« 33e anniversaire ») et privilégie les
+anniversaires ronds.
 """
 
 from __future__ import annotations
@@ -16,6 +20,7 @@ from typing import ClassVar, Self
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, ValidationError, model_validator
 
+from veilleur.collectors.anniversaries import next_anniversary, ordinal, roundness
 from veilleur.collectors.base import CollectContext, Collector, CollectResult
 from veilleur.collectors.structured import Params, load_params
 from veilleur.config.sources import SourceConfig
@@ -31,6 +36,7 @@ class CalendarEvent(BaseModel):
     description: str = Field(default="", max_length=1000)
     date: dt.date | None = None  # événement ponctuel
     month_day: str | None = Field(default=None, pattern=r"^(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$")
+    since: dt.date | None = None  # anniversaire : date de l'événement d'origine
     type: OpportunityType = OpportunityType.HIGHLIGHT_DAY
     themes: tuple[str, ...] = Field(min_length=1)
     source_url: HttpUrl  # obligatoire : pas de source, pas d'événement
@@ -38,11 +44,23 @@ class CalendarEvent(BaseModel):
 
     @model_validator(mode="after")
     def _one_date(self) -> Self:
-        if (self.date is None) == (self.month_day is None):
-            raise ValueError("un événement définit 'date' (ponctuel) ou 'month_day' (annuel)")
+        given = [x for x in (self.date, self.month_day, self.since) if x is not None]
+        if len(given) != 1:
+            raise ValueError(
+                "un événement définit 'date' (ponctuel), 'month_day' (annuel) "
+                "ou 'since' (anniversaire)"
+            )
+        if self.since is not None and self.type != OpportunityType.ANNIVERSARY:
+            raise ValueError("'since' est réservé au type 'anniversary'")
         return self
 
+    def years_at(self, occurrence: dt.date) -> int | None:
+        return occurrence.year - self.since.year if self.since is not None else None
+
     def next_occurrence(self, today: dt.date) -> dt.date | None:
+        if self.since is not None:
+            found = next_anniversary(self.since, today)
+            return found[0] if found else None
         if self.date is not None:
             return self.date if self.date >= today else None
         assert self.month_day is not None
@@ -97,12 +115,13 @@ class CalendarCollector(Collector):
                 continue
             if (occurrence - today).days > params.lookahead_days:
                 continue
+            years = event.years_at(occurrence)
             result.items.append(
                 RawItem(
                     source_id=source.id,
                     publisher=event.publisher,
                     url=str(event.source_url),
-                    title=event.title,
+                    title=event.title if years is None else f"{years} ans : {event.title}",
                     summary=_summary(event, occurrence),
                     # Date de collecte : le calendrier n'a pas de date de publication.
                     published_at=datetime.combine(today, time(0, 0), tzinfo=UTC),
@@ -111,6 +130,7 @@ class CalendarCollector(Collector):
                     theme_slugs=themes,
                     event_date=occurrence,
                     type_hint=event.type,
+                    popularity=None if years is None else roundness(years),
                 )
             )
         return result
@@ -118,4 +138,7 @@ class CalendarCollector(Collector):
 
 def _summary(event: CalendarEvent, occurrence: date) -> str:
     when = f"Le {occurrence:%d/%m/%Y}"
+    years = event.years_at(occurrence)
+    if years is not None and event.since is not None:
+        when += f", {ordinal(years)} anniversaire ({event.since:%d/%m/%Y})"
     return f"{when} : {event.description or event.title}"[:1000]
