@@ -101,7 +101,7 @@ def test_denied_source_is_reported_and_others_still_run(
 
 
 def test_inactive_theme_sources_are_not_fetched(report: RunReport, web: FakeWeb) -> None:
-    assert web.fetched("basket.example.org/rss.xml") == []
+    assert web.fetched("rugby.example.org/rss.xml") == []
 
 
 def test_active_theme_without_source_raises_a_question(

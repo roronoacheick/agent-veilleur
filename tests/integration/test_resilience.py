@@ -255,10 +255,11 @@ def test_trust_log_explains_every_decision_with_tokens_and_cost(
     for record in records:
         by_event.setdefault(record["event"], []).append(record)
 
-    # basket-fr n'est pas lue : la thématique basketball est inactive dans le jeu de test
+    # rugby-fr n'est pas lue : la thématique rugby est absente dans le jeu de test
     assert {r["source_id"] for r in by_event["source_collected"]} == {
         "foot-fr",
         "foot-other",
+        "basket-fr",
         "trap",
     }
     assert len(by_event["security_quarantine"]) == 5

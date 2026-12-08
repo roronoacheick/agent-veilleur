@@ -16,11 +16,17 @@ def test_requests_without_valid_key_are_refused(http: TestClient) -> None:
     assert http.get("/themes", headers={"X-API-Key": "wrong"}).status_code == 401
 
 
-def test_seed_contains_football(http: TestClient, auth_headers: dict[str, str]) -> None:
+def test_seed_contains_football_and_basketball(
+    http: TestClient, auth_headers: dict[str, str]
+) -> None:
     themes = http.get("/themes", headers=auth_headers).json()
-    assert [t["slug"] for t in themes] == ["football"]
-    entities = http.get("/entities", params={"theme_id": themes[0]["id"]}, headers=auth_headers)
-    assert len(entities.json()) >= 10
+    assert [t["slug"] for t in themes] == ["football", "basketball"]
+    football, basketball = (
+        http.get("/entities", params={"theme_id": t["id"]}, headers=auth_headers).json()
+        for t in themes
+    )
+    assert len(football) >= 10
+    assert "Victor Wembanyama" in {e["name"] for e in basketball}
 
 
 def test_opportunity_write_is_idempotent(http: TestClient, auth_headers: dict[str, str]) -> None:
@@ -52,4 +58,4 @@ def test_opportunity_with_unknown_theme_is_rejected(
 def test_theme_can_be_deactivated(http: TestClient, auth_headers: dict[str, str]) -> None:
     http.patch("/themes/1", json={"active": False}, headers=auth_headers)
     active = http.get("/themes", params={"active": True}, headers=auth_headers).json()
-    assert active == []
+    assert [t["slug"] for t in active] == ["basketball"]

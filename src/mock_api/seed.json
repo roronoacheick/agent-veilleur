@@ -6,6 +6,13 @@
       "active": true,
       "keywords": ["football", "foot", "soccer", "mercato", "but", "penalty", "ballon d'or"],
       "zones": ["FR", "EU", "INT"]
+    },
+    {
+      "slug": "basketball",
+      "name": "Basket",
+      "active": true,
+      "keywords": ["basket", "basketball", "basket-ball", "nba", "betclic elite", "euroligue", "euroleague"],
+      "zones": ["FR", "EU", "INT"]
     }
   ],
   "entities": [
@@ -23,6 +30,14 @@
     {"theme": "football", "type": "club", "name": "RC Lens", "aliases": ["Racing Club de Lens", "Sang et Or"], "zone": "FR", "metadata": {"founded_year": 1906, "city": "Lens"}},
     {"theme": "football", "type": "club", "name": "Stade Rennais", "aliases": ["Stade Rennais FC", "SRFC"], "zone": "FR", "metadata": {"founded_year": 1901, "founded": "1901-03-10", "source_url": "https://fr.wikipedia.org/wiki/Stade_rennais_Football_Club", "city": "Rennes"}},
     {"theme": "football", "type": "player", "name": "Kylian Mbappé", "aliases": ["Mbappé", "Mbappe"], "zone": "INT", "metadata": {"born": "1998-12-20", "source_url": "https://fr.wikipedia.org/wiki/Kylian_Mbapp%C3%A9"}},
-    {"theme": "football", "type": "player", "name": "Ousmane Dembélé", "aliases": ["Dembélé", "Dembele"], "zone": "FR", "metadata": {"born": "1997-05-15", "source_url": "https://fr.wikipedia.org/wiki/Ousmane_Demb%C3%A9l%C3%A9"}}
+    {"theme": "football", "type": "player", "name": "Ousmane Dembélé", "aliases": ["Dembélé", "Dembele"], "zone": "FR", "metadata": {"born": "1997-05-15", "source_url": "https://fr.wikipedia.org/wiki/Ousmane_Demb%C3%A9l%C3%A9"}},
+    {"theme": "basketball", "type": "competition", "name": "Betclic Élite", "aliases": ["Betclic Elite", "LNB Élite", "Pro A"], "zone": "FR"},
+    {"theme": "basketball", "type": "competition", "name": "EuroLigue", "aliases": ["Euroligue", "EuroLeague", "Euroleague"], "zone": "EU"},
+    {"theme": "basketball", "type": "competition", "name": "NBA", "aliases": ["National Basketball Association"], "zone": "INT"},
+    {"theme": "basketball", "type": "team", "name": "Équipe de France de basket", "aliases": ["équipe de France de basket", "équipe de France de basket-ball"], "zone": "FR"},
+    {"theme": "basketball", "type": "club", "name": "ASVEL", "aliases": ["LDLC ASVEL", "ASVEL Lyon-Villeurbanne", "Villeurbanne"], "zone": "FR", "metadata": {"founded_year": 1948, "city": "Villeurbanne"}},
+    {"theme": "basketball", "type": "club", "name": "Paris Basketball", "aliases": ["Paris Basket"], "zone": "FR", "metadata": {"founded_year": 2018, "founded": "2018-07-12", "source_url": "https://fr.wikipedia.org/wiki/Paris_Basketball", "city": "Paris"}},
+    {"theme": "basketball", "type": "club", "name": "AS Monaco Basket", "aliases": ["Monaco Basket", "Roca Team"], "zone": "FR", "metadata": {"founded_year": 1928, "city": "Monaco"}},
+    {"theme": "basketball", "type": "player", "name": "Victor Wembanyama", "aliases": ["Wembanyama", "Wemby"], "zone": "INT", "metadata": {"born": "2004-01-04", "source_url": "https://fr.wikipedia.org/wiki/Victor_Wembanyama"}}
   ]
 }

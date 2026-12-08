@@ -85,8 +85,8 @@ ne tient pas, et la CI l'exécute à chaque push.
 | Coupure de courant après 2 écritures | Le processus meurt en pleine écriture | 9 |
 | Redémarrage | Les écritures manquantes sont rejouées sans appel LLM. L'écriture coupée est reconnue par l'API : aucun doublon | 9, 8 |
 | Résultat | Opportunités sourcées et scorées. Le décès est signalé sensible, la rumeur devient une question | 4, 6, 1 |
-| Ajout du basket par l'API | Une thématique et deux entités, sans une ligne de code | 2 |
-| Run suivant | Seuls les articles basket partent au LLM : le foot déjà traité est ignoré | 2, 8 |
+| Ajout du rugby par l'API | Une thématique et deux entités, sans une ligne de code (le foot et le basket sont déjà en base) | 2 |
+| Run suivant | Seuls les articles rugby partent au LLM : le foot et le basket déjà traités sont ignorés | 2, 8 |
 | Planificateur et journal | Un run toutes les 30 min, un seul à la fois. Chaque décision est en JSON | 3, 7 |
 
 **2. La vraie vie, en direct.** Lancer `docker compose up --build` et ouvrir

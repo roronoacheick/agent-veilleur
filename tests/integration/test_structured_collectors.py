@@ -97,7 +97,7 @@ def test_calendar_proposes_upcoming_sourced_events_only(
         [
             calendar_event(),  # dans 8 jours : retenu
             calendar_event(id="loin", month_day="03-01"),  # trop loin
-            calendar_event(id="basket", themes=["basketball"]),  # thématique inactive
+            calendar_event(id="rugby", themes=["rugby"]),  # thématique absente
             calendar_event(id="passe", month_day=None, date="2026-12-01"),  # passé
         ],
     )
