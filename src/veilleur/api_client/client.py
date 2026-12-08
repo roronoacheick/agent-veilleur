@@ -195,6 +195,12 @@ class ApiClient:
     def create_question(self, question: QuestionCreate) -> WriteResult:
         return self._write("/questions", question)
 
+    def set_cycle(self, run_id: str) -> None:
+        """Sans effet : notre imitation n'a pas de logs côté base."""
+
+    def record_run(self, run_id: str, summary: dict[str, Any], failed: str | None = None) -> None:
+        """Sans effet : le journal local (JSONL) reste la trace de référence."""
+
     # ─── Administration (actions humaines depuis le dashboard) ────
 
     def _send(self, method: str, path: str, payload: BaseModel, adapter: TypeAdapter[T]) -> T:

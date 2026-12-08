@@ -16,7 +16,7 @@ from itertools import combinations
 from pathlib import Path
 from typing import Any
 
-from veilleur.api_client import ApiClient, ApiError
+from veilleur.api_client import ApiError, OpportunityStore
 from veilleur.domain import Entity, Opportunity, Question, Theme
 from veilleur.runtime import RunRecord, StateStore
 
@@ -192,7 +192,7 @@ class AdminTheme:
 
 
 class DashboardData:
-    def __init__(self, api: ApiClient, state: StateStore, journal: JournalReader) -> None:
+    def __init__(self, api: OpportunityStore, state: StateStore, journal: JournalReader) -> None:
         self.api = api
         self.state = state
         self.journal = journal

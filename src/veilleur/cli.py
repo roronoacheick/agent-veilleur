@@ -9,7 +9,7 @@ from collections.abc import Sequence
 from typing import Any
 
 from veilleur import __version__
-from veilleur.api_client import ApiClient, ApiError
+from veilleur.api_client import ApiError, make_api
 from veilleur.bootstrap import build_agent
 from veilleur.config import Settings, load_pipeline_config, load_sources
 from veilleur.pipeline import ResumeResult, RunReport
@@ -19,7 +19,11 @@ from veilleur.runtime import StateStore, configure_logging
 def cmd_check(settings: Settings) -> int:
     """Vérifie la configuration et la connexion à l'API, sans rien écrire."""
     print(f"Agent veilleur {__version__}")
-    print(f"  API          : {settings.api_base_url}")
+    if settings.api_mode == "prof":
+        print(f"  Référentiel  : {settings.reference_api_url} (lecture)")
+        print(f"  Base équipe  : {settings.equipe_api_url} (écriture)")
+    else:
+        print(f"  API          : {settings.api_base_url} (imitation locale)")
 
     sources = load_sources(settings.sources_file)
     print(
@@ -27,7 +31,7 @@ def cmd_check(settings: Settings) -> int:
         f"({settings.sources_file})"
     )
 
-    with ApiClient.from_settings(settings) as api:
+    with make_api(settings) as api:
         if not api.health():
             print("  ✗ API injoignable", file=sys.stderr)
             return 1
@@ -179,7 +183,7 @@ def cmd_dashboard(settings: Settings, host: str, port: int) -> int:
             agent.close()
         return f"run {report.run_id} terminé : {report.created} créée(s)"
 
-    api = ApiClient.from_settings(settings)
+    api = make_api(settings)
     state = StateStore(settings.state_file)
     data = DashboardData(api, state, JournalReader(settings.logs_dir))
     app = create_app(data, run_trigger=RunTrigger(run_now))
