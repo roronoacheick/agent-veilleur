@@ -117,3 +117,17 @@ def test_normalize_rejections(overrides: dict[str, object], reason: str) -> None
     result = normalize(raw(**overrides), CFG, NOW)
     assert isinstance(result, Rejection)
     assert reason in result.reason
+
+
+def test_anniversary_arithmetic() -> None:
+    from datetime import date
+
+    from veilleur.collectors.anniversaries import next_anniversary, roundness
+
+    assert next_anniversary(date(1998, 12, 20), date(2026, 12, 8)) == (date(2026, 12, 20), 28)
+    assert next_anniversary(date(1993, 5, 26), date(2026, 12, 8)) == (date(2027, 5, 26), 34)
+    # Né un 29 février : fêté le 28 les années non bissextiles.
+    assert next_anniversary(date(2000, 2, 29), date(2027, 1, 1)) == (date(2027, 2, 28), 27)
+    # Pas d'« anniversaire zéro » l'année même de l'événement.
+    assert next_anniversary(date(2026, 12, 10), date(2026, 12, 8)) == (date(2027, 12, 10), 1)
+    assert [roundness(n) for n in (100, 50, 30, 15, 28)] == [1.0, 1.0, 0.85, 0.7, 0.45]

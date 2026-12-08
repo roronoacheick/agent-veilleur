@@ -164,6 +164,8 @@ class EntityUpdate(_Strict):
     aliases: list[str] | None = Field(default=None, max_length=30)
     zone: str | None = Field(default=None, max_length=20)
     active: bool | None = None
+    # Remplace toutes les métadonnées (ex. founded / born + source_url) : fusionner avant.
+    metadata: dict[str, str | int | float | bool | None] | None = None
 
 
 class QuestionReason(StrEnum):

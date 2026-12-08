@@ -22,6 +22,7 @@ def test_rugby_feed_is_ready_before_the_theme_exists() -> None:
     assert [s.id for s in sources.enabled_for("rugby")] == [
         "lequipe-rugby",
         "calendrier-editorial",  # sources transverses (« * »)
+        "anniversaires-entites",
         "wikipedia-tendances-fr",
     ]
 

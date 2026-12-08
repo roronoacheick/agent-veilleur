@@ -1,5 +1,6 @@
 """Collectors : un par type de source, tous derrière la même interface."""
 
+from veilleur.collectors.anniversaries import EntityAnniversaryCollector
 from veilleur.collectors.base import CollectContext, Collector, CollectResult
 from veilleur.collectors.calendar import CalendarCollector
 from veilleur.collectors.http import FetchDeniedError, FetchError, PoliteFetcher
@@ -14,6 +15,7 @@ __all__ = [
     "CollectResult",
     "Collector",
     "CollectorRegistry",
+    "EntityAnniversaryCollector",
     "FetchDeniedError",
     "FetchError",
     "FootballDataCollector",

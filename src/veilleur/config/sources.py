@@ -14,7 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, HttpUrl, model_validator
 
 ALL_THEMES = "*"
 # Types de source lus localement (fichier de configuration) : pas d'URL.
-LOCAL_KINDS = frozenset({"calendar"})
+LOCAL_KINDS = frozenset({"calendar", "entity_anniversaries"})
 
 
 class SourceConfig(BaseModel):

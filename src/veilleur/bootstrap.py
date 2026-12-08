@@ -12,6 +12,7 @@ from veilleur.api_client import ApiClient
 from veilleur.collectors import (
     CalendarCollector,
     CollectorRegistry,
+    EntityAnniversaryCollector,
     FootballDataCollector,
     PoliteFetcher,
     RssCollector,
@@ -70,6 +71,7 @@ def build_agent(
                 max_queries=config.collection.max_queries_per_source,
             ),
             CalendarCollector(settings.config_dir),
+            EntityAnniversaryCollector(),
             TheSportsDbCollector(fetcher, _secret(settings.thesportsdb_api_key)),
             FootballDataCollector(fetcher, _secret(settings.football_data_api_key)),
             WikipediaTopCollector(fetcher),

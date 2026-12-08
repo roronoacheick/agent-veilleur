@@ -6,6 +6,8 @@
 #
 # - date        : événement ponctuel (AAAA-MM-JJ)
 # - month_day   : événement annuel (MM-JJ)
+# - since       : anniversaire (AAAA-MM-JJ de l'événement d'origine) ; l'agent calcule
+#                 le nombre d'années et privilégie les anniversaires ronds
 # - type        : highlight_day | anniversary | scheduled_event | ...
 # - themes      : thématiques concernées (slugs en base) ; ignoré si inactive
 version: 1
@@ -32,3 +34,59 @@ events:
     themes: [football, basketball, rugby]
     source_url: https://www.un.org/en/observances/sport-day
     publisher: Nations unies
+
+  # ─── Anniversaires de matchs historiques (dates vérifiées sur la page citée) ───
+  - id: om-ligue-des-champions-1993
+    title: Victoire de l'OM en Ligue des champions
+    description: >-
+      L'Olympique de Marseille bat l'AC Milan 1-0 en finale à Munich et devient le
+      premier club français vainqueur de la Ligue des champions.
+    since: "1993-05-26"
+    type: anniversary
+    themes: [football]
+    source_url: https://fr.wikipedia.org/wiki/Finale_de_la_Ligue_des_champions_de_l%27UEFA_1992-1993
+    publisher: Wikipédia
+
+  - id: france-coupe-du-monde-1998
+    title: Première Coupe du monde des Bleus
+    description: >-
+      La France bat le Brésil 3-0 en finale au Stade de France et remporte sa
+      première Coupe du monde.
+    since: "1998-07-12"
+    type: anniversary
+    themes: [football]
+    source_url: https://fr.wikipedia.org/wiki/Finale_de_la_Coupe_du_monde_de_football_1998
+    publisher: Wikipédia
+
+  - id: france-euro-2000
+    title: Victoire des Bleus à l'Euro 2000
+    description: >-
+      La France bat l'Italie 2-1 après prolongation en finale, sur un but en or de
+      David Trezeguet.
+    since: "2000-07-02"
+    type: anniversary
+    themes: [football]
+    source_url: https://fr.wikipedia.org/wiki/Finale_du_Championnat_d%27Europe_de_football_2000
+    publisher: Wikipédia
+
+  - id: france-coupe-du-monde-2018
+    title: Deuxième étoile des Bleus
+    description: >-
+      La France bat la Croatie 4-2 en finale au stade Loujniki de Moscou et remporte
+      sa deuxième Coupe du monde.
+    since: "2018-07-15"
+    type: anniversary
+    themes: [football]
+    source_url: https://fr.wikipedia.org/wiki/Finale_de_la_Coupe_du_monde_de_football_2018
+    publisher: Wikipédia
+
+  - id: psg-ligue-des-champions-2025
+    title: Première Ligue des champions du PSG
+    description: >-
+      Le Paris Saint-Germain bat l'Inter Milan 5-0 en finale et remporte sa première
+      Ligue des champions.
+    since: "2025-05-31"
+    type: anniversary
+    themes: [football]
+    source_url: https://fr.wikipedia.org/wiki/Finale_de_la_Ligue_des_champions_de_l%27UEFA_2024-2025
+    publisher: Wikipédia
