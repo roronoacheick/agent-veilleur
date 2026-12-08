@@ -21,7 +21,7 @@ from datetime import UTC, datetime
 
 from pydantic import ValidationError
 
-from veilleur.api_client import ApiClient, ApiError
+from veilleur.api_client import ApiError, OpportunityStore
 from veilleur.collectors import CollectContext, CollectorRegistry
 from veilleur.config.pipeline import PipelineConfig
 from veilleur.config.sources import SourcesFile
@@ -185,7 +185,7 @@ def opportunity_key(candidate: Candidate) -> str:
 class Pipeline:
     def __init__(
         self,
-        api: ApiClient,
+        api: OpportunityStore,
         sources: SourcesFile,
         config: PipelineConfig,
         collectors: CollectorRegistry,
@@ -220,6 +220,7 @@ class Pipeline:
         if self._state is not None:
             self._state.begin_run(report.run_id, now, dry_run=dry_run)
         self._journal.emit("run_started", run_id=report.run_id, dry_run=dry_run)
+        self._api.set_cycle(report.run_id)
         try:
             self._run(report, now, dry_run)
         except Exception as exc:
@@ -231,6 +232,7 @@ class Pipeline:
             self._journal.emit(
                 "run_failed", run_id=report.run_id, error=repr(exc), summary=report.summary()
             )
+            self._record_run(report, failed=repr(exc))
             raise
         report.finished_at = self._clock()
         summary = report.summary()
@@ -238,7 +240,17 @@ class Pipeline:
             self._state.finish_run(report.run_id, report.finished_at, summary)
             self._state.prune(report.finished_at, self._config.state.seen_retention_days)
         self._journal.emit("run_finished", run_id=report.run_id, **summary)
+        self._record_run(report)
         return report
+
+    def _record_run(self, report: RunReport, failed: str | None = None) -> None:
+        """Résumé du cycle dans les logs de l'équipe (pas en essai à blanc)."""
+        if report.dry_run:
+            return
+        try:
+            self._api.record_run(report.run_id, report.summary(), failed=failed)
+        except ApiError as exc:
+            log.warning("résumé du cycle non envoyé : %s", exc)
 
     def _run(self, report: RunReport, now: datetime, dry_run: bool) -> None:
         themes = self._api.list_themes()

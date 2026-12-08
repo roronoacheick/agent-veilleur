@@ -189,6 +189,10 @@ def test_crash_before_checkpoint_is_abandoned_and_llm_cache_avoids_paying_twice(
 
 def test_ordinary_failure_is_recorded(api: ApiClient) -> None:
     class Down:
+        def set_cycle(self, run_id: str) -> None: ...
+
+        def record_run(self, *_: Any, **__: Any) -> None: ...
+
         def list_themes(self) -> Any:
             raise RuntimeError("API en maintenance")
 

@@ -175,7 +175,8 @@ source ou une discipline revient à ajouter une entrée, sans toucher au code.
 | Type | Source | Ce qu'elle apporte |
 |---|---|---|
 | `rss` | L'Équipe (foot, basket, rugby), BBC Sport | Actualité chaude |
-| `calendar` | [`config/calendar.yaml`](config/calendar.yaml) | Journées thématiques et anniversaires, chacun avec sa source |
+| `calendar` | [`config/entity_facts.yaml`](config/entity_facts.yaml) | Dates de fondation vérifiées des entités du référentiel (anniversaires), avec leur source |
+| [`config/calendar.yaml`](config/calendar.yaml) | Journées thématiques et anniversaires, chacun avec sa source |
 | `entity_anniversaries` | Métadonnées des entités suivies, en base | Anniversaires de fondation d'un club (`founded`) ou de naissance d'un joueur (`born`), avec leur `source_url`. Sans date exacte ou sans source : rien |
 | `thesportsdb` | TheSportsDB (clé de test publique) | Matchs à venir avec leur **vraie date** |
 | `football_data` | football-data.org (clé gratuite à fournir) | Calendrier officiel plus complet |
@@ -265,7 +266,10 @@ Tout ce qui varie d'un environnement à l'autre passe par des variables d'enviro
 
 | Variable | Rôle | Défaut |
 |---|---|---|
-| `VEILLEUR_API_BASE_URL`, `VEILLEUR_API_KEY` | API de la base d'opportunités (mock ou API réelle) | mock local |
+| `VEILLEUR_API_MODE` | `mock` (notre imitation locale) ou `prof` (API du prof) | `mock` |
+| `VEILLEUR_API_BASE_URL`, `VEILLEUR_API_KEY` | Imitation locale (mode `mock`) | `localhost:8001` |
+| `VEILLEUR_REFERENCE_API_URL`, `VEILLEUR_REFERENCE_API_KEY` | App de référence : thématiques et entités (clé de **lecture**) | URL du prof, sans clé |
+| `VEILLEUR_EQUIPE_API_URL`, `VEILLEUR_EQUIPE_API_KEY` | App de l'équipe : opportunités, questions, logs (clé d'**écriture**) | URL e4, sans clé |
 | `VEILLEUR_LLM_PROVIDER` | `fake` (simulé), `groq` (gratuit) ou `anthropic` (Claude) | `fake` |
 | `GROQ_API_KEY` | Clé Groq, lue seulement si le fournisseur est `groq` | aucune |
 | `ANTHROPIC_API_KEY` | Clé Claude, lue seulement si le fournisseur est `anthropic` | aucune |
@@ -280,6 +284,31 @@ Tout ce qui varie d'un environnement à l'autre passe par des variables d'enviro
 | [`config/pipeline.yaml`](config/pipeline.yaml) | Seuils, poids du score, LLM, budget, planificateur |
 | [`config/security.yaml`](config/security.yaml) | Motifs d'injection et leurs poids |
 | [`config/calendar.yaml`](config/calendar.yaml) | Journées thématiques et anniversaires de matchs historiques (`since`), tous sourcés |
+
+### Mode `prof` : les API du prof
+
+En mode `prof`, l'agent lit le référentiel dans l'app de référence et écrit dans l'app de
+l'équipe ([`api_client/prof.py`](src/veilleur/api_client/prof.py)). Notre format interne ne
+change pas : seule la frontière est traduite
+([`prof_mapping.py`](src/veilleur/api_client/prof_mapping.py)).
+
+- **Score** sur 100 → note sur 10 ; le détail (pertinence, fraîcheur, viralité, fiabilité)
+  part dans `score_justification` et `extra.score_detail`.
+- **Fiabilité** : `confirme` si deux médias distincts ou une source très fiable, sinon
+  `rumeur`. `dementi` n'est jamais déduit automatiquement.
+- **Fenêtre de tir** : de la détection au lendemain de l'événement ; 3 jours pour une
+  actualité sans date.
+- **Idempotence** : l'API n'a pas de clé dédiée ; la nôtre est rangée dans
+  `extra.cle_idempotence` et les entrées existantes (supprimées comprises) sont relues avant
+  la première écriture.
+- **Logs** : une ligne par écriture (`ecriture`, `question`) et un `resume` par cycle.
+- Le référentiel est en **lecture seule** : le dashboard refuse de le modifier.
+- Le serveur refuse les clients anonymes : l'agent s'annonce toujours `AgentVeilleur/<version>`.
+
+```bash
+VEILLEUR_API_MODE=prof veilleur check          # lecture seule
+VEILLEUR_API_MODE=prof veilleur run --dry-run  # tout le tri, aucune écriture
+```
 
 ## Structure du dépôt
 

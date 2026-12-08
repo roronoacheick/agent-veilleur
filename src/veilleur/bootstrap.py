@@ -8,7 +8,7 @@ from dataclasses import dataclass
 import httpx
 from pydantic import SecretStr
 
-from veilleur.api_client import ApiClient
+from veilleur.api_client import OpportunityStore, make_api
 from veilleur.collectors import (
     CalendarCollector,
     CollectorRegistry,
@@ -33,7 +33,7 @@ def _secret(value: SecretStr | None) -> str | None:
 @dataclass
 class Agent:
     pipeline: Pipeline
-    api: ApiClient
+    api: OpportunityStore
     fetcher: PoliteFetcher
     llm_cache: AssessmentCache
     journal: Journal
@@ -51,7 +51,7 @@ class Agent:
 def build_agent(
     settings: Settings,
     *,
-    api: ApiClient | None = None,
+    api: OpportunityStore | None = None,
     web_client: httpx.Client | None = None,
     llm_provider: LlmProvider | None = None,
     journal: Journal | None = None,
@@ -61,7 +61,7 @@ def build_agent(
     config = load_pipeline_config(settings.pipeline_file)
     sources = load_sources(settings.sources_file)
     detector = InjectionDetector(load_security_config(settings.security_file))
-    api = api or ApiClient.from_settings(settings)
+    api = api or make_api(settings)
     fetcher = PoliteFetcher(settings.user_agent, config.collection, client=web_client)
     registry = CollectorRegistry(
         [
