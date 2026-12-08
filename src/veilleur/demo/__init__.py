@@ -5,8 +5,8 @@
 1. un run sur un web simulé qui contient des articles piégés, avec une coupure de
    courant en pleine écriture ;
 2. le redémarrage : reprise depuis le point de reprise, sans doublon ni appel LLM ;
-3. l'ajout du basket par l'API (comme depuis le dashboard), sans toucher au code ;
-4. un nouveau run : seuls les articles basket sont nouveaux.
+3. l'ajout du rugby par l'API (comme depuis le dashboard), sans toucher au code ;
+4. un nouveau run : seuls les articles rugby sont nouveaux.
 
 Chaque affirmation est vérifiée ; la commande échoue si une seule ne tient pas.
 L'API est un mock en mémoire, le LLM est simulé : rien n'est publié ni facturé.
@@ -262,7 +262,7 @@ def run_demo(settings: Settings, *, out: TextIO = sys.stdout) -> int:
         c.check("4", "la rumeur devient une question, pas une opportunité", len(questions) == 1)
 
         # ─── 3. Un nouveau sport, sans code ───
-        c.title("3. Ajout du basket par l'API, comme depuis le dashboard")
+        c.title("3. Ajout du rugby par l'API, comme depuis le dashboard")
         spec = scenario["new_theme"]
         theme = api.create_theme(
             ThemeCreate(slug=spec["slug"], name=spec["name"], keywords=spec["keywords"])
@@ -279,13 +279,13 @@ def run_demo(settings: Settings, *, out: TextIO = sys.stdout) -> int:
         c.say("entonnoir : " + " → ".join(f"{v} {k}" for k, v in report.funnel.items()))
         for reason, count in report.rejections.most_common():
             c.say(f"· {count} × {reason}")
-        basket = [r for r in report.results if r.write_status == "created"]
-        for r in basket:
+        rugby = [r for r in report.results if r.write_status == "created"]
+        for r in rugby:
             c.say(f"◆ créée : {r.opportunity.title[:60]}")  # type: ignore[union-attr]
         c.check(
             "2",
-            "le basket est couvert dès le run suivant",
-            len(basket) == 2 and all(r.candidate.theme.slug == "basketball" for r in basket),
+            "le rugby est couvert dès le run suivant",
+            len(rugby) == 2 and all(r.candidate.theme.slug == "rugby" for r in rugby),
         )
         c.check(
             "8",

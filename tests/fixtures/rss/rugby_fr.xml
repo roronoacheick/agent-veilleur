@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>Rugby FR (fixture)</title>
+    <link>https://rugby.example.org/</link>
+    <description>Flux de test rugby</description>
+    <item>
+      <title>Antoine Dupont élu meilleur joueur du mois en Top 14</title>
+      <link>https://rugby.example.org/article/dupont-joueur-du-mois</link>
+      <description>Le demi de mêlée toulousain est récompensé après trois essais en quatre matchs.</description>
+      <pubDate>Mon, 07 Dec 2026 06:30:00 +0000</pubDate>
+    </item>
+    <item>
+      <title>Le Stade Toulousain s'impose dans le choc du Top 14</title>
+      <link>https://rugby.example.org/article/toulouse-choc</link>
+      <description>Toulouse prend la tête du classement après sa victoire.</description>
+      <pubDate>Mon, 07 Dec 2026 07:30:00 +0000</pubDate>
+    </item>
+  </channel>
+</rss>

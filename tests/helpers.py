@@ -19,6 +19,7 @@ USER_AGENT = "AgentVeilleur/0.1 (+https://github.com/roronoacheick/agent-veilleu
 FOOTBALL_FR = "https://foot.example.org/rss/football.xml"
 FOOTBALL_OTHER = "https://sport.example.net/rss.xml"
 BASKET_FR = "https://basket.example.org/rss.xml"
+RUGBY_FR = "https://rugby.example.org/rss.xml"
 
 ALLOW_ALL = "User-agent: *\nDisallow:\n"
 AI_OPTOUT = (
@@ -38,6 +39,7 @@ class FakeWeb:
             FOOTBALL_FR: httpx.Response(200, content=fixture("football_fr.xml")),
             FOOTBALL_OTHER: httpx.Response(200, content=fixture("football_other.xml")),
             BASKET_FR: httpx.Response(200, content=fixture("basket_fr.xml")),
+            RUGBY_FR: httpx.Response(200, content=fixture("rugby_fr.xml")),
         }
         self.robots: dict[str, httpx.Response] = {}
         self.requests: list[httpx.Request] = []
@@ -108,6 +110,14 @@ def test_sources() -> SourcesFile:
                     "kind": "rss",
                     "url": BASKET_FR,
                     "themes": ["basketball"],
+                    "reliability": 0.9,
+                },
+                {
+                    "id": "rugby-fr",
+                    "name": "Rugby FR",
+                    "kind": "rss",
+                    "url": RUGBY_FR,
+                    "themes": ["rugby"],
                     "reliability": 0.9,
                 },
             ],

@@ -56,15 +56,25 @@ feeds:
       - title: "Victor Wembanyama signe un nouveau record en NBA"
         description: "Wembanyama devient le plus jeune joueur à réussir cette performance."
         hours_ago: 2
-      - title: "L'ASVEL s'impose en Betclic Élite"
-        description: "L'ASVEL Villeurbanne prend la tête du championnat après sa victoire."
+
+  - id: demo-presse-rugby
+    name: Presse rugby (démo)
+    url: https://presse.demo.invalid/rugby.xml
+    themes: [rugby]
+    reliability: 0.9
+    items:
+      - title: "Antoine Dupont élu meilleur joueur du mois en Top 14"
+        description: "Le demi de mêlée du Stade Toulousain est récompensé après un mois remarquable."
+        hours_ago: 2
+      - title: "Le Stade Toulousain s'impose dans le choc du Top 14"
+        description: "Toulouse prend la tête du classement après sa victoire."
         hours_ago: 4
 
 # Ajouté pendant la démo, par l'API, comme le ferait le dashboard : aucun code modifié.
 new_theme:
-  slug: basketball
-  name: Basketball
-  keywords: [basket, basketball, nba]
+  slug: rugby
+  name: Rugby
+  keywords: [rugby, xv, top 14]
   entities:
-    - {name: Victor Wembanyama, type: player, aliases: [Wembanyama, Wemby]}
-    - {name: ASVEL, type: club, aliases: [ASVEL Villeurbanne, LDLC ASVEL]}
+    - {name: Antoine Dupont, type: player, aliases: [Dupont]}
+    - {name: Stade Toulousain, type: club, aliases: [Toulouse]}
