@@ -40,8 +40,12 @@ class Settings(BaseSettings):
         default="AgentVeilleur/0.1 (+https://github.com/roronoacheick/agent-veilleur)",
         min_length=10,
     )
-    llm_provider: str = Field(default="fake", pattern=r"^(fake|anthropic)$")
+    llm_provider: str = Field(default="fake", pattern=r"^(fake|anthropic|groq)$")
     llm_model: str | None = None  # surcharge du modèle défini dans pipeline.yaml
+
+    # Clés des fournisseurs LLM (noms usuels, sans préfixe), lues aussi depuis .env.
+    anthropic_api_key: SecretStr | None = Field(default=None, validation_alias="ANTHROPIC_API_KEY")
+    groq_api_key: SecretStr | None = Field(default=None, validation_alias="GROQ_API_KEY")
 
     # Clés des API sportives (noms usuels, sans préfixe). Absentes : source ignorée
     # (football-data) ou clé de test publique (TheSportsDB).
@@ -54,7 +58,13 @@ class Settings(BaseSettings):
 
     def secret_values(self) -> list[str]:
         """Valeurs à masquer dans les journaux."""
-        keys = [self.api_key, self.football_data_api_key, self.thesportsdb_api_key]
+        keys = [
+            self.api_key,
+            self.football_data_api_key,
+            self.thesportsdb_api_key,
+            self.anthropic_api_key,
+            self.groq_api_key,
+        ]
         return [k.get_secret_value() for k in keys if k is not None]
 
     @field_validator("api_base_url")
@@ -62,6 +72,14 @@ class Settings(BaseSettings):
     def _valid_url(cls, value: str) -> str:
         HttpUrl(value)  # lève une ValidationError si l'URL est invalide
         return value.rstrip("/")
+
+    @property
+    def llm_api_key(self) -> str | None:
+        """Clé du fournisseur LLM choisi (None pour « fake »)."""
+        key = {"anthropic": self.anthropic_api_key, "groq": self.groq_api_key}.get(
+            self.llm_provider
+        )
+        return key.get_secret_value() if key else None
 
     @property
     def sources_file(self) -> Path:
