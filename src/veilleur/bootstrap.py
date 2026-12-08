@@ -76,7 +76,7 @@ def build_agent(
         ]
     )
 
-    model = settings.llm_model or config.llm.model
+    model = settings.llm_model or config.llm.model_for(settings.llm_provider)
     if llm_provider is None:
         llm_provider = (
             FakeProvider(model=model)  # même modèle déclaré : coût simulé réaliste
@@ -86,13 +86,15 @@ def build_agent(
                 model=model,
                 effort=config.llm.effort,
                 max_tokens=config.llm.max_output_tokens,
+                api_key=settings.llm_api_key,
             )
         )
     cache = AssessmentCache(settings.data_dir / "llm_cache.sqlite3", config.llm.cache_ttl_hours)
     scorer = LlmScorer(llm_provider, config.llm, cache)
 
     # Règle 7 : journal de confiance ; les clés connues sont masquées par précaution.
-    secrets = [*settings.secret_values(), os.getenv("ANTHROPIC_API_KEY", "")]
+    env_keys = [os.getenv(name, "") for name in ("ANTHROPIC_API_KEY", "GROQ_API_KEY")]
+    secrets = [*settings.secret_values(), *env_keys]
     journal = journal or FileJournal(
         settings.logs_dir, secrets=secrets, mirror_to_log=mirror_journal_to_log
     )

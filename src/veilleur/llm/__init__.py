@@ -5,6 +5,7 @@ from veilleur.llm.prompts import SystemPrompt, load_system_prompt, render_batch
 from veilleur.llm.providers import (
     AnthropicProvider,
     FakeProvider,
+    GroqProvider,
     LlmError,
     LlmProvider,
     build_provider,
@@ -18,6 +19,7 @@ __all__ = [
     "AssessmentCache",
     "AssessmentOut",
     "FakeProvider",
+    "GroqProvider",
     "LlmError",
     "LlmItem",
     "LlmProvider",

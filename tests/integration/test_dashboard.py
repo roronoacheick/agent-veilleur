@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import threading
 from collections.abc import Callable, Iterator
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -28,10 +29,12 @@ def journal_dir(tmp_path: Path) -> Path:
 @pytest.fixture
 def state() -> StateStore:
     store = StateStore()
-    store.begin_run("run-1", NOW, dry_run=False)
+    # Run récent par rapport à l'horloge réelle : les KPI ne comptent que les 24 dernières heures.
+    recent = datetime.now(UTC) - timedelta(hours=1)
+    store.begin_run("run-1", recent, dry_run=False)
     store.finish_run(
         "run-1",
-        NOW,
+        recent,
         {
             "created": 3,
             "duplicates": 1,
@@ -176,10 +179,11 @@ def test_costs_endpoint_feeds_the_charts(client: TestClient) -> None:
 
 
 def test_funnel_accounts_for_every_collected_article(client: TestClient, state: StateStore) -> None:
-    state.begin_run("run-2", NOW, dry_run=False)
+    latest = datetime.now(UTC)
+    state.begin_run("run-2", latest, dry_run=False)
     state.finish_run(
         "run-2",
-        NOW,
+        latest,
         {
             "created": 3,
             "duplicates": 1,

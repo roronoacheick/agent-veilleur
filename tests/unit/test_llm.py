@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 from types import SimpleNamespace
 from typing import Any
 
 import anthropic
+import httpx
 import httpx2
 import pytest
 from pydantic import ValidationError
@@ -19,6 +21,7 @@ from veilleur.llm import (
     AssessmentCache,
     AssessmentOut,
     FakeProvider,
+    GroqProvider,
     LlmError,
     LlmItem,
     LlmScorer,
@@ -267,3 +270,105 @@ def test_anthropic_api_errors_are_wrapped() -> None:
     provider, _ = provider_with(boom)
     with pytest.raises(LlmError, match="APIConnectionError"):
         provider.assess(load_system_prompt("score_v1"), "x", [item(1, id="a1")])
+
+
+# ─── Groq (API compatible OpenAI, appel HTTP direct) ───
+
+
+def groq_with(
+    *responses: httpx.Response,
+) -> tuple[GroqProvider, list[httpx.Request], list[float]]:
+    requests: list[httpx.Request] = []
+    pending = list(responses)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return pending.pop(0)
+
+    sleeps: list[float] = []
+    client = httpx.Client(base_url=GroqProvider.BASE_URL, transport=httpx.MockTransport(handler))
+    provider = GroqProvider(
+        "openai/gpt-oss-20b", max_tokens=4000, api_key=None, client=client, sleep=sleeps.append
+    )
+    return provider, requests, sleeps
+
+
+def groq_ok(finish_reason: str = "stop", content: str | None = None) -> httpx.Response:
+    body = (
+        content if content is not None else BatchOutput(assessments=[out("a1")]).model_dump_json()
+    )
+    return httpx.Response(
+        200,
+        json={
+            "model": "openai/gpt-oss-20b",
+            "choices": [{"message": {"content": body}, "finish_reason": finish_reason}],
+            "usage": {
+                "prompt_tokens": 1500,
+                "completion_tokens": 300,
+                "prompt_tokens_details": {"cached_tokens": 1100},
+            },
+        },
+    )
+
+
+def test_groq_request_shape_and_usage() -> None:
+    provider, requests, _ = groq_with(groq_ok())
+    system = load_system_prompt("score_v1")
+    response = provider.assess(system, "<articles>…</articles>", [item(1, id="a1")])
+
+    sent = json.loads(requests[0].content)
+    assert requests[0].url.path.endswith("/chat/completions")
+    assert sent["model"] == "openai/gpt-oss-20b"
+    # Prompt système d'abord et inchangé : c'est le préfixe que Groq met en cache.
+    assert sent["messages"] == [
+        {"role": "system", "content": system.text},
+        {"role": "user", "content": "<articles>…</articles>"},
+    ]
+    fmt = sent["response_format"]
+    assert fmt["type"] == "json_schema"
+    assert fmt["json_schema"]["strict"] is True
+    assessment = fmt["json_schema"]["schema"]["properties"]["assessments"]["items"]
+    assert assessment["additionalProperties"] is False
+    assert set(assessment["required"]) == set(AssessmentOut.model_fields)
+    # Les jetons servis depuis le cache sont comptés à part (tarif réduit).
+    assert response.usage.input_tokens == 400
+    assert response.usage.cache_read_tokens == 1100
+    assert response.usage.output_tokens == 300
+    assert response.output is not None
+    assert response.output.assessments[0].id == "a1"
+
+
+def test_groq_retries_once_on_short_rate_limit() -> None:
+    limited = httpx.Response(429, headers={"retry-after": "2"})
+    provider, requests, sleeps = groq_with(limited, groq_ok())
+    provider.assess(load_system_prompt("score_v1"), "x", [item(1, id="a1")])
+    assert len(requests) == 2
+    assert sleeps == [2.0]
+
+
+def test_groq_long_rate_limit_falls_back_without_waiting() -> None:
+    provider, requests, sleeps = groq_with(httpx.Response(429, headers={"retry-after": "120"}))
+    with pytest.raises(LlmError, match="429"):
+        provider.assess(load_system_prompt("score_v1"), "x", [item(1, id="a1")])
+    assert len(requests) == 1
+    assert sleeps == []
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        groq_ok(finish_reason="length"),
+        groq_ok(content='{"assessments": [{"id": "a1"}]}'),
+        httpx.Response(500, text="erreur interne"),
+    ],
+    ids=["tronquee", "schema-invalide", "erreur-serveur"],
+)
+def test_groq_bad_answers_raise(response: httpx.Response) -> None:
+    provider, _, _ = groq_with(response)
+    with pytest.raises(LlmError):
+        provider.assess(load_system_prompt("score_v1"), "x", [item(1, id="a1")])
+
+
+def test_groq_needs_a_key() -> None:
+    with pytest.raises(LlmError, match="GROQ_API_KEY"):
+        GroqProvider("openai/gpt-oss-20b", max_tokens=4000, api_key=None)

@@ -205,8 +205,15 @@ Wikipédia.
 - **Sobriété** : pré-filtrage, lots, cache de prompt et cache des évaluations (SQLite), quota de
   candidats et budget de tokens par run. Sans budget ou en cas d'erreur, repli heuristique
   explicite. Sur les flux réels, environ 92 % de tokens économisés par rapport à un envoi brut.
-- Sans clé, le fournisseur simulé (`VEILLEUR_LLM_PROVIDER=fake`) permet de tout faire tourner.
-  Pour Claude : `VEILLEUR_LLM_PROVIDER=anthropic` et `ANTHROPIC_API_KEY` dans `.env`.
+- Trois fournisseurs, au choix dans `.env` :
+  - `fake` (par défaut) : évaluation **simulée**, gratuite et hors ligne, pour les tests et la démo ;
+  - `groq` : **gratuit** (offre avec limites de débit), modèle ouvert `openai/gpt-oss-20b`, sortie
+    JSON contrainte par schéma strict et cache automatique du prompt système. Clé sur
+    <https://console.groq.com/keys>, puis `VEILLEUR_LLM_PROVIDER=groq` et `GROQ_API_KEY=…` ;
+  - `anthropic` : Claude Haiku (payant), `VEILLEUR_LLM_PROVIDER=anthropic` et `ANTHROPIC_API_KEY=…`.
+- Sur l'offre gratuite de Groq, le coût réel est de 0 $ : le dashboard affiche ce que le run
+  coûterait au tarif payant. En cas de limite de débit (HTTP 429), une seule nouvelle tentative si
+  l'attente est courte, sinon repli heuristique explicite pour le lot.
 
 ## Dashboard : la salle de contrôle
 
@@ -258,7 +265,8 @@ Tout ce qui varie d'un environnement à l'autre passe par des variables d'enviro
 | Variable | Rôle | Défaut |
 |---|---|---|
 | `VEILLEUR_API_BASE_URL`, `VEILLEUR_API_KEY` | API de la base d'opportunités (mock ou API réelle) | mock local |
-| `VEILLEUR_LLM_PROVIDER` | `fake` (simulé, gratuit) ou `anthropic` | `fake` |
+| `VEILLEUR_LLM_PROVIDER` | `fake` (simulé), `groq` (gratuit) ou `anthropic` (Claude) | `fake` |
+| `GROQ_API_KEY` | Clé Groq, lue seulement si le fournisseur est `groq` | aucune |
 | `ANTHROPIC_API_KEY` | Clé Claude, lue seulement si le fournisseur est `anthropic` | aucune |
 | `FOOTBALL_DATA_API_KEY` | football-data.org (sans clé : source ignorée) | aucune |
 | `THESPORTSDB_API_KEY` | TheSportsDB (sans clé : clé de test publique) | aucune |

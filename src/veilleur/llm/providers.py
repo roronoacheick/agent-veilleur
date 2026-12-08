@@ -2,14 +2,22 @@
 
 - ``anthropic`` : Claude via le SDK officiel, sortie JSON structurée validée par Pydantic,
   prompt système mis en cache.
+- ``groq`` : modèles ouverts (gpt-oss…) servis par Groq, API compatible OpenAI, offre
+  gratuite avec limites de débit. Sortie JSON contrainte par schéma strict ; le préfixe
+  (prompt système) est mis en cache automatiquement par Groq.
 - ``fake`` : déterministe et gratuit, pour les tests, la CI et les démos sans clé.
 """
 
 from __future__ import annotations
 
+import copy
+import time
 from abc import ABC, abstractmethod
 from collections.abc import Callable
 from typing import Any
+
+import httpx
+from pydantic import ValidationError
 
 from veilleur.llm.prompts import SystemPrompt, estimate_tokens
 from veilleur.llm.schemas import AssessmentOut, BatchOutput, LlmItem, ProviderResponse, Usage
@@ -32,14 +40,21 @@ class AnthropicProvider(LlmProvider):
     name = "anthropic"
 
     def __init__(
-        self, model: str, *, effort: str, max_tokens: int, client: Any | None = None
+        self,
+        model: str,
+        *,
+        effort: str,
+        max_tokens: int,
+        api_key: str | None = None,
+        client: Any | None = None,
     ) -> None:
         import anthropic  # import local : le fournisseur fake ne dépend pas du SDK
 
         self.model = model
         self._effort = effort
         self._max_tokens = max_tokens
-        self._client = client or anthropic.Anthropic(max_retries=2)
+        # Clé lue dans .env par Settings ; sinon le SDK retombe sur ANTHROPIC_API_KEY.
+        self._client = client or anthropic.Anthropic(api_key=api_key, max_retries=2)
         self._errors: tuple[type[Exception], ...] = (anthropic.APIError,)
 
     def assess(self, system: SystemPrompt, user: str, items: list[LlmItem]) -> ProviderResponse:
@@ -73,6 +88,127 @@ class AnthropicProvider(LlmProvider):
             usage=usage,
             stop_reason=str(response.stop_reason),
             model=response.model,
+        )
+
+
+def strict_json_schema(model: type[BatchOutput]) -> dict[str, Any]:
+    """Schéma JSON « strict » (décodage contraint) : références inlinées, tous les champs
+    requis, aucun champ en plus. Les champs facultatifs restent nullables."""
+    schema = model.model_json_schema()
+    defs = schema.pop("$defs", {})
+
+    def walk(node: Any) -> Any:
+        if isinstance(node, dict):
+            if "$ref" in node:
+                return walk(copy.deepcopy(defs[node["$ref"].rsplit("/", 1)[-1]]))
+            out = {k: walk(v) for k, v in node.items() if k not in ("title", "default")}
+            if out.get("type") == "object":
+                out["additionalProperties"] = False
+                out["required"] = list(out.get("properties", {}))
+            return out
+        if isinstance(node, list):
+            return [walk(v) for v in node]
+        return node
+
+    return walk(schema)
+
+
+class GroqProvider(LlmProvider):
+    """Groq (API compatible OpenAI). Appel HTTP direct via httpx : aucun SDK en plus."""
+
+    name = "groq"
+    BASE_URL = "https://api.groq.com/openai/v1"
+    MAX_RETRY_WAIT_S = 10.0  # au-delà, on n'attend pas : le lot passe en repli heuristique
+
+    def __init__(
+        self,
+        model: str,
+        *,
+        max_tokens: int,
+        api_key: str | None,
+        client: httpx.Client | None = None,
+        timeout_s: float = 60.0,
+        sleep: Callable[[float], None] = time.sleep,
+    ) -> None:
+        if not api_key and client is None:
+            raise LlmError("GROQ_API_KEY manquante : renseignez-la dans .env")
+        self.model = model
+        self._max_tokens = max_tokens
+        self._sleep = sleep
+        self._client = client or httpx.Client(
+            base_url=self.BASE_URL,
+            headers={"Authorization": f"Bearer {api_key}"},
+            timeout=timeout_s,
+        )
+        self._schema = strict_json_schema(BatchOutput)
+
+    def _post(self, payload: dict[str, Any]) -> httpx.Response:
+        for attempt in range(2):
+            try:
+                response = self._client.post("/chat/completions", json=payload)
+            except httpx.HTTPError as exc:
+                raise LlmError(f"{type(exc).__name__} : {exc}") from exc
+            if response.status_code != 429 or attempt:
+                return response
+            # Limite de débit de l'offre gratuite : une seule nouvelle tentative, si courte.
+            try:
+                wait = float(response.headers.get("retry-after", "inf"))
+            except ValueError:
+                wait = float("inf")
+            if wait > self.MAX_RETRY_WAIT_S:
+                return response
+            self._sleep(wait)
+        return response
+
+    def assess(self, system: SystemPrompt, user: str, items: list[LlmItem]) -> ProviderResponse:
+        payload = {
+            "model": self.model,
+            # Prompt système en premier et identique d'un appel à l'autre : préfixe mis en cache.
+            "messages": [
+                {"role": "system", "content": system.text},
+                {"role": "user", "content": user},
+            ],
+            "max_completion_tokens": self._max_tokens,
+            "response_format": {
+                "type": "json_schema",
+                "json_schema": {"name": "batch_output", "strict": True, "schema": self._schema},
+            },
+        }
+        response = self._post(payload)
+        if response.status_code == 429:
+            raise LlmError("limite de débit Groq atteinte (429) : le lot passe en repli")
+        if response.status_code >= 400:
+            raise LlmError(f"Groq HTTP {response.status_code} : {response.text[:200]}")
+        try:
+            body = response.json()
+            choice = body["choices"][0]
+            u = body.get("usage") or {}
+        except (ValueError, KeyError, IndexError) as exc:
+            raise LlmError(f"réponse Groq illisible : {exc}") from exc
+
+        prompt = int(u.get("prompt_tokens") or 0)
+        cached = int((u.get("prompt_tokens_details") or {}).get("cached_tokens") or 0)
+        usage = Usage(
+            input_tokens=max(0, prompt - cached),
+            output_tokens=int(u.get("completion_tokens") or 0),
+            cache_read_tokens=cached,
+        )
+        finish = str(choice.get("finish_reason") or "")
+        if finish == "length":
+            raise LlmError("réponse tronquée (max_tokens atteint) : réduire batch_size")
+        content = (choice.get("message") or {}).get("content") or ""
+        try:
+            output = BatchOutput.model_validate_json(content)
+        except ValidationError as exc:
+            raise LlmError(
+                f"JSON Groq non conforme au schéma : {exc.error_count()} erreur(s)"
+            ) from exc
+        return ProviderResponse(
+            output=output,
+            usage=usage,
+            stop_reason=finish,
+            model=str(body.get("model") or self.model),
+            raw_text=content,
         )
 
 
@@ -124,9 +260,13 @@ class FakeProvider(LlmProvider):
         return ProviderResponse(output=output, usage=usage, model=self.model)
 
 
-def build_provider(name: str, *, model: str, effort: str, max_tokens: int) -> LlmProvider:
+def build_provider(
+    name: str, *, model: str, effort: str, max_tokens: int, api_key: str | None = None
+) -> LlmProvider:
     if name == "anthropic":
-        return AnthropicProvider(model, effort=effort, max_tokens=max_tokens)
+        return AnthropicProvider(model, effort=effort, max_tokens=max_tokens, api_key=api_key)
+    if name == "groq":
+        return GroqProvider(model, max_tokens=max_tokens, api_key=api_key)
     if name == "fake":
         return FakeProvider()
-    raise ValueError(f"fournisseur LLM inconnu : {name!r} (attendu : anthropic ou fake)")
+    raise ValueError(f"fournisseur LLM inconnu : {name!r} (attendu : anthropic, groq ou fake)")

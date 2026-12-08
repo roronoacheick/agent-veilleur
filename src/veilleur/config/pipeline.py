@@ -87,6 +87,7 @@ class ModelPricing(_Cfg):
 
 class LlmConfig(_Cfg):
     model: str = "claude-haiku-5-5"
+    groq_model: str = "openai/gpt-oss-20b"  # modèle utilisé quand le fournisseur est groq
     effort: str = Field(default="low", pattern=r"^(low|medium|high|xhigh|max)$")
     prompt_version: str = Field(default="score_v1", pattern=r"^[a-z0-9_]+$")
     batch_size: int = Field(default=8, ge=1, le=50)
@@ -96,6 +97,9 @@ class LlmConfig(_Cfg):
     run_token_budget: int = Field(default=60000, ge=0)
     cache_ttl_hours: float = Field(default=168, gt=0)
     pricing_usd_per_mtok: dict[str, ModelPricing] = Field(default_factory=dict)
+
+    def model_for(self, provider: str) -> str:
+        return self.groq_model if provider == "groq" else self.model
 
 
 class SchedulerConfig(_Cfg):

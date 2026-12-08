@@ -1,7 +1,7 @@
 # Pile complète : API mock + agent autonome + salle de contrôle.
 #   docker compose up --build        puis http://localhost:8000
 #
-# Les clés (ANTHROPIC_API_KEY, FOOTBALL_DATA_API_KEY…) sont lues dans .env,
+# Les clés (GROQ_API_KEY, ANTHROPIC_API_KEY, FOOTBALL_DATA_API_KEY…) sont lues dans .env,
 # jamais écrites ici. Sans .env, l'agent tourne avec le LLM simulé.
 # Les ports ne sont publiés que sur 127.0.0.1 : rien n'est exposé au réseau.
 
