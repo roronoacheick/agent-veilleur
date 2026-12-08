@@ -1,0 +1,418 @@
+"""Client des API du prof, testé contre une imitation en mémoire (aucun appel réseau)."""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC, date, datetime
+from typing import Any
+
+import httpx
+import pytest
+
+from veilleur.api_client import ApiRequestError, ProfApiClient
+from veilleur.api_client import prof_mapping as m
+from veilleur.api_client.prof import _Api, load_entity_facts
+from veilleur.domain.keys import idempotency_key
+from veilleur.domain.models import (
+    EntityUpdate,
+    OpportunityCreate,
+    OpportunityType,
+    QuestionCreate,
+    QuestionReason,
+    ScoreBreakdown,
+    SourceRef,
+)
+
+NOW = datetime(2026, 12, 8, 15, 0, tzinfo=UTC)
+REQUIRED = {
+    "thematique_id",
+    "type",
+    "titre",
+    "resume",
+    "score",
+    "score_justification",
+    "sensibilite",
+    "fiabilite",
+    "sources",
+}
+
+
+def _name(request: httpx.Request) -> str:
+    """« /api/v1/opportunites » → « opportunites » (le préfixe vient de l'URL de base)."""
+    assert request.url.path.startswith("/api/v1/")
+    return request.url.path.removeprefix("/api/v1/")
+
+
+class FakeProf:
+    """Les deux apps du prof : référentiel en lecture, base d'équipe en écriture."""
+
+    def __init__(self) -> None:
+        self.themes = [
+            {"id": 1, "slug": "football", "nom": "Football", "active": True},
+            {"id": 3, "slug": "rugby", "nom": "Rugby", "active": False},
+        ]
+        self.entities = [
+            {"id": 3, "thematique_id": 1, "type": "club", "nom": "Olympique Lyonnais",
+             "alias": ["OL"], "pays": "France", "ville": "Lyon", "active": True},
+            {"id": 13, "thematique_id": 1, "type": "club", "nom": "Olympique de Valmont",
+             "alias": ["OV"], "ville": "Valmont", "active": False},
+        ]  # fmt: skip
+        self.tables: dict[str, list[dict[str, Any]]] = {
+            "opportunites": [],
+            "questions": [],
+            "logs": [],
+        }
+        self.requests: list[httpx.Request] = []
+        self.throttle_next = 0
+
+    def reference(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
+        if request.headers.get("user-agent", "").startswith("python-httpx"):
+            return httpx.Response(403, text="<html>403 Forbidden</html>")
+        if request.method != "GET":
+            return httpx.Response(403, json={"erreur": {"code": "lecture_seule", "message": "x"}})
+        rows = {"thematiques": self.themes, "entites": self.entities}[_name(request)]
+        return self._page(rows, request)
+
+    def equipe(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
+        if self.throttle_next:
+            self.throttle_next -= 1
+            return httpx.Response(429, headers={"retry-after": "1"}, json={"erreur": {}})
+        table = self.tables[_name(request)]
+        if request.method == "GET":
+            return self._page(table, request)
+        body = json.loads(request.content)
+        if _name(request) == "opportunites":
+            missing = REQUIRED - body.keys()
+            if missing or not 0 <= body["score"] <= 10:
+                details = dict.fromkeys(missing, "Requis.")
+                return httpx.Response(
+                    422,
+                    json={"erreur": {"code": "validation", "message": "x", "details": details}},
+                )
+        row = {**body, "id": len(table) + 1, "created_at": "2026-12-08T15:00:00Z"}
+        table.append(row)
+        return httpx.Response(201, json=row)
+
+    @staticmethod
+    def _page(rows: list[dict[str, Any]], request: httpx.Request) -> httpx.Response:
+        size = int(request.url.params.get("par_page", 50))
+        page = int(request.url.params.get("page", 1))
+        chunk = rows[(page - 1) * size : page * size]
+        pages = max(1, -(-len(rows) // size))
+        return httpx.Response(
+            200, json={"data": chunk, "meta": {"total": len(rows), "page": page, "pages": pages}}
+        )
+
+
+def _api(handler: Any, sleeps: list[float], ua: str = "AgentVeilleur/test") -> _Api:
+    return _Api(
+        "https://x/api/v1",
+        "cle-test",
+        user_agent=ua,
+        timeout_s=5,
+        max_retries=3,
+        http_client=httpx.Client(
+            transport=httpx.MockTransport(handler), base_url="https://x/api/v1"
+        ),
+        sleep=sleeps.append,
+    )
+
+
+@pytest.fixture
+def prof() -> FakeProf:
+    return FakeProf()
+
+
+def _client(prof: FakeProf, sleeps: list[float] | None = None) -> ProfApiClient:
+    sleeps = [] if sleeps is None else sleeps
+    return ProfApiClient(
+        _api(prof.reference, sleeps),
+        _api(prof.equipe, sleeps),
+        entity_facts={
+            "Olympique Lyonnais": {
+                "founded": "1950-08-03",
+                "source_url": "https://fr.wikipedia.org/wiki/Olympique_lyonnais",
+            }
+        },
+    )
+
+
+def _opportunity(**overrides: Any) -> OpportunityCreate:
+    data: dict[str, Any] = {
+        "idempotency_key": idempotency_key("test", overrides.get("title", "OL")),
+        "theme_id": 1,
+        "type": OpportunityType.ANNIVERSARY,
+        "title": "L'Olympique Lyonnais fête ses 76 ans",
+        "summary": "Le 03/08/2026 : 76e anniversaire de la fondation de l'OL.",
+        "entity_ids": [3],
+        "event_date": date(2026, 12, 10),
+        "sources": [
+            SourceRef(
+                url="https://fr.wikipedia.org/wiki/Olympique_lyonnais",
+                title="Olympique lyonnais",
+                publisher="Wikipédia",
+                published_at=NOW,
+                reliability=0.9,
+            )
+        ],
+        "score": ScoreBreakdown(
+            relevance=80,
+            freshness=70,
+            virality=50,
+            reliability=90,
+            total=74,
+            explanation="Anniversaire d'un club suivi, date vérifiée.",
+        ),
+        "detected_at": NOW,
+    }
+    data.update(overrides)
+    return OpportunityCreate(**data)
+
+
+# ─── Lecture du référentiel ───────────────────────────────────────
+
+
+def test_reads_reference_with_honest_identity_and_bearer_key(prof: FakeProf) -> None:
+    with _client(prof) as api:
+        themes = api.list_themes()
+        entities = api.list_entities(1)
+    assert [t.slug for t in themes] == ["football"]  # rugby inactif
+    assert [e.name for e in entities] == ["Olympique Lyonnais"]  # piège inactif écarté
+    ol = entities[0]
+    assert ol.aliases == ["OL"]
+    assert ol.zone == "Lyon"
+    assert ol.metadata["founded"] == "1950-08-03"  # fait vérifié local, pour l'anniversaire
+    request = prof.requests[0]
+    assert request.headers["authorization"] == "Bearer cle-test"
+    assert request.headers["user-agent"] == "AgentVeilleur/test"
+    assert request.url.params["par_page"] == "200"
+
+
+def test_web_server_refusal_is_a_clear_error(prof: FakeProf) -> None:
+    api = _api(prof.reference, [], ua="python-httpx/0.28")
+    with pytest.raises(ApiRequestError, match="403"):
+        api.all("/thematiques")
+
+
+def test_reference_is_read_only_from_the_dashboard(prof: FakeProf) -> None:
+    with _client(prof) as api, pytest.raises(ApiRequestError, match="lecture seule"):
+        api.update_entity(3, EntityUpdate(active=False))
+
+
+def test_pagination_follows_meta_pages(prof: FakeProf) -> None:
+    prof.entities = [{**prof.entities[0], "id": i, "nom": f"Club {i}"} for i in range(1, 451)]
+    with _client(prof) as api:
+        assert len(api.list_entities(active_only=False)) == 450
+    pages = [r.url.params["page"] for r in prof.requests]
+    assert pages == ["1", "2", "3"]
+
+
+# ─── Écriture ─────────────────────────────────────────────────────
+
+
+def test_opportunity_is_translated_to_the_prof_schema(prof: FakeProf) -> None:
+    with _client(prof) as api:
+        api.set_cycle("c-001")
+        result = api.create_opportunity(_opportunity())
+    assert result.created
+    [row] = prof.tables["opportunites"]
+    assert row["type"] == "date_anniversaire"
+    assert row["score"] == 7  # 74/100 → 7/10
+    assert "pertinence 80/100" in row["score_justification"]
+    assert row["sensibilite"] == "faible"
+    assert row["fiabilite"] == "confirme"
+    assert row["entite_id"] == 3
+    assert row["statut"] == "a_venir"
+    assert row["date_evenement"] == "2026-12-10T00:00:00+01:00"
+    assert row["fenetre_fin"] == "2026-12-11T23:59:00+01:00"
+    assert row["sources"] == ["https://fr.wikipedia.org/wiki/Olympique_lyonnais"]
+    assert row["extra"]["cle_idempotence"] == _opportunity().idempotency_key
+    # Chaque écriture est tracée dans les logs de l'équipe.
+    [entry] = prof.tables["logs"]
+    assert entry["action"] == "ecriture"
+    assert entry["resultat"] == "opportunites/1"
+    assert entry["cycle"] == "c-001"
+
+
+def test_same_opportunity_is_never_written_twice_even_after_restart(prof: FakeProf) -> None:
+    with _client(prof) as api:
+        assert api.create_opportunity(_opportunity()).status == "created"
+        assert api.create_opportunity(_opportunity()).status == "duplicate"
+    with _client(prof) as fresh:  # nouvel agent : relit la base avant d'écrire
+        again = fresh.create_opportunity(_opportunity())
+    assert again.status == "duplicate"
+    assert again.id == 1
+    assert len(prof.tables["opportunites"]) == 1
+    listing = [r for r in prof.requests if r.method == "GET" and _name(r) == "opportunites"]
+    assert listing[-1].url.params["inclure_supprimes"] == "1"  # une suppression humaine reste
+
+
+def test_sensitive_single_source_is_flagged(prof: FakeProf) -> None:
+    opp = _opportunity(
+        title="Rumeur de transfert à l'OL",
+        sensitive=True,
+        sensitive_reason="blessure d'un joueur",
+        event_date=None,
+        sources=[
+            SourceRef(
+                url="https://blog.example.org/rumeur",
+                title="Rumeur",
+                publisher="Blog",
+                published_at=NOW,
+                reliability=0.4,
+            )
+        ],
+    )
+    with _client(prof) as api:
+        api.create_opportunity(opp)
+    [row] = prof.tables["opportunites"]
+    assert row["sensibilite"] == "elevee"
+    assert row["sensibilite_raison"] == "blessure d'un joueur"
+    assert row["fiabilite"] == "rumeur"
+    assert row["statut"] == "en_cours"
+    assert row["date_evenement"] is None
+
+
+def test_rate_limit_waits_then_succeeds(prof: FakeProf) -> None:
+    sleeps: list[float] = []
+    prof.throttle_next = 1
+    with _client(prof, sleeps) as api:
+        assert api.create_question(
+            QuestionCreate(
+                idempotency_key=idempotency_key("q", 1),
+                theme_id=1,
+                reason=QuestionReason.CONTRADICTORY,
+                question="Le match OL - LOSC est-il reporté ?",
+                context="Deux sources se contredisent.",
+                source_urls=["https://a.example.org/1"],
+                created_at=NOW,
+            )
+        ).created
+    assert 1.0 in sleeps  # Retry-After respecté
+    [row] = prof.tables["questions"]
+    assert row["priorite"] == "haute"
+    assert row["extra"]["raison"] == "contradictory"
+
+
+def test_validation_error_details_are_reported(prof: FakeProf) -> None:
+    api = _api(prof.equipe, [])
+    with pytest.raises(ApiRequestError, match="validation") as err:
+        api.post("/opportunites", {"titre": "x"})
+    assert err.value.status_code == 422
+    assert "Requis" in err.value.detail
+
+
+def test_run_summary_goes_to_team_logs(prof: FakeProf) -> None:
+    summary = {
+        "funnel": {"collected": 40, "candidates": 12},
+        "created": 3,
+        "duplicates": 2,
+        "questions": 1,
+        "security_events": 1,
+        "errors": 0,
+        "llm": {"model": "openai/gpt-oss-20b", "deferred": 4, "tokens": {"input": 900,
+                "cache_read": 100, "output": 300}},
+    }  # fmt: skip
+    with _client(prof) as api:
+        api.record_run("c-002", summary)
+    [entry] = prof.tables["logs"]
+    assert entry["action"] == "resume"
+    assert entry["statut"] == "succes"
+    assert entry["resume"].startswith("Cycle c-002 : 40 articles lus")
+    assert entry["tokens_entree"] == 1000
+    assert entry["tokens_sortie"] == 300
+    assert "quarantaine" in entry["doutes"]
+    assert "reportés" in entry["doutes"]
+
+
+# ─── Relecture (dashboard) ────────────────────────────────────────
+
+
+def test_written_opportunity_reads_back_identically(prof: FakeProf) -> None:
+    original = _opportunity()
+    with _client(prof) as api:
+        api.create_opportunity(original)
+        [back] = api.list_opportunities()
+    assert back.idempotency_key == original.idempotency_key
+    assert back.score == original.score
+    assert back.entity_ids == [3]
+    assert back.event_date == date(2026, 12, 10)
+    assert back.type == OpportunityType.ANNIVERSARY
+
+
+def test_human_entry_without_extra_is_still_readable() -> None:
+    row = {
+        "id": 9,
+        "thematique_id": 1,
+        "type": "autre",
+        "titre": "Saisie à la main",
+        "resume": "Une opportunité ajoutée dans le dashboard du prof.",
+        "score": 6,
+        "score_justification": "Intuition humaine.",
+        "sensibilite": "ne_pas_traiter",
+        "fiabilite": "rumeur",
+        "sources": ["https://example.org/a"],
+        "created_at": "2026-12-08T10:00:00Z",
+    }
+    opp = m.opportunity_from_prof(row)
+    assert opp is not None
+    assert opp.score.total == 60
+    assert opp.sensitive
+    assert m.question_from_prof({"id": 2, "question": "Qui ?", "statut": "repondue",
+                                 "reponse": "Le club."}).answer == "Le club."  # type: ignore[union-attr]  # fmt: skip
+
+
+def test_entity_facts_file_is_valid() -> None:
+    from pathlib import Path
+
+    facts = load_entity_facts(Path(__file__).resolve().parents[2] / "config/entity_facts.yaml")
+    assert facts, "au moins un fait vérifié"
+    for values in facts.values():
+        assert date.fromisoformat(values["founded"])
+        assert values["source_url"].startswith("https://")
+
+
+# ─── Bout en bout : l'agent complet contre les API du prof ────────
+
+
+def test_full_run_writes_to_team_base_and_logs_the_cycle(prof: FakeProf) -> None:
+    from tests.helpers import pipeline_config
+    from veilleur.collectors import CollectorRegistry, EntityAnniversaryCollector
+    from veilleur.config import SourcesFile
+    from veilleur.pipeline import Pipeline
+
+    sources = SourcesFile.model_validate(
+        {
+            "version": 1,
+            "sources": [
+                {
+                    "id": "anniv",
+                    "name": "Anniversaires",
+                    "kind": "entity_anniversaries",
+                    "themes": ["*"],
+                    "reliability": 0.9,
+                }
+            ],
+        }
+    )
+    two_days_before = datetime(2027, 8, 1, 9, 0, tzinfo=UTC)
+    registry = CollectorRegistry([EntityAnniversaryCollector()])
+    with _client(prof) as api:
+        pipeline = Pipeline(
+            api, sources, pipeline_config(), registry, clock=lambda: two_days_before
+        )
+        first = pipeline.run_once()
+        second = pipeline.run_once()  # même jour, même anniversaire : aucun doublon
+    assert first.errors == []
+    assert first.created == 1
+    assert second.created == 0
+    [row] = prof.tables["opportunites"]
+    assert row["titre"] == "Olympique Lyonnais fête ses 77 ans d'existence"
+    assert row["type"] == "date_anniversaire"
+    assert row["entite_id"] == 3
+    assert row["thematique_id"] == 1
+    actions = [e["action"] for e in prof.tables["logs"]]
+    assert actions == ["ecriture", "resume", "resume"]
+    assert prof.tables["logs"][0]["cycle"] == first.run_id

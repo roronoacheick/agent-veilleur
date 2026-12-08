@@ -1,0 +1,332 @@
+"""Client des API du prof : même interface que ``ApiClient`` (notre imitation).
+
+- **App de référence** (clé de lecture) : thématiques et entités suivies. Lecture seule :
+  on ne modifie pas le référentiel depuis l'agent ni depuis notre dashboard.
+- **App de l'équipe** (clé d'écriture) : opportunités, questions et logs.
+
+Règles de l'API respectées ici : une seule identité honnête (``User-Agent``), au plus
+120 requêtes par minute et par clé (``Retry-After`` sur 429), listes paginées
+(``par_page`` ≤ 200), erreurs au format ``{"erreur": {code, message, details}}``.
+
+L'API du prof n'a pas de clé d'idempotence : on range la nôtre dans ``extra`` et on
+relit les entrées existantes (supprimées comprises) avant la première écriture. Une
+opportunité déjà connue n'est jamais envoyée deux fois, même après une coupure.
+"""
+
+from __future__ import annotations
+
+import logging
+import time
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import httpx
+import yaml
+
+from veilleur import __version__
+from veilleur.api_client import prof_mapping as m
+from veilleur.api_client.client import WriteResult
+from veilleur.api_client.errors import ApiRequestError, ApiResponseError, ApiUnavailableError
+from veilleur.config.settings import Settings
+from veilleur.domain.models import (
+    Entity,
+    EntityCreate,
+    EntityUpdate,
+    Opportunity,
+    OpportunityCreate,
+    Question,
+    QuestionCreate,
+    Theme,
+    ThemeCreate,
+    ThemeUpdate,
+)
+
+log = logging.getLogger(__name__)
+
+_RETRYABLE = {500, 502, 503, 504}
+PAGE_SIZE = 200
+READ_ONLY = (
+    "Le référentiel (thématiques, entités) est géré dans l'app de référence du prof : "
+    "il est en lecture seule pour l'agent et son dashboard."
+)
+
+
+class _Api:
+    """Une API du prof (une URL, une clé) : nouvel essai, rythme, erreurs, pagination."""
+
+    def __init__(
+        self,
+        base_url: str,
+        key: str,
+        *,
+        user_agent: str,
+        timeout_s: float,
+        max_retries: int,
+        per_minute: int = 120,
+        http_client: httpx.Client | None = None,
+        sleep: Callable[[float], None] = time.sleep,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self._headers = {
+            "Authorization": f"Bearer {key}",
+            "User-Agent": user_agent,
+            "Accept": "application/json",
+        }
+        self._client = http_client or httpx.Client(base_url=base_url, timeout=timeout_s)
+        self._owns = http_client is None
+        self._max_retries = max_retries
+        self._interval = 60.0 / per_minute
+        self._sleep = sleep
+        self._clock = clock
+        self._last = -1e9
+
+    def close(self) -> None:
+        if self._owns:
+            self._client.close()
+
+    def _pace(self) -> None:
+        wait = self._interval - (self._clock() - self._last)
+        if wait > 0:
+            self._sleep(wait)
+        self._last = self._clock()
+
+    def request(self, method: str, path: str, **kwargs: Any) -> httpx.Response:
+        error = ""
+        for attempt in range(self._max_retries + 1):
+            self._pace()
+            try:
+                response = self._client.request(method, path, headers=self._headers, **kwargs)
+            except httpx.TransportError as exc:
+                error = repr(exc)
+                self._sleep(0.5 * 2**attempt)
+                continue
+            if response.status_code == 429:
+                error = "429 : trop de requêtes"
+                retry = response.headers.get("retry-after", "")
+                self._sleep(min(float(retry), 65.0) if retry.isdigit() else 2.0 * 2**attempt)
+                continue
+            if response.status_code in _RETRYABLE:
+                error = f"HTTP {response.status_code}"
+                self._sleep(0.5 * 2**attempt)
+                continue
+            return response
+        raise ApiUnavailableError(f"{method} {path} en échec : {error}")
+
+    @staticmethod
+    def check(response: httpx.Response) -> Any:
+        try:
+            body = response.json()
+        except ValueError as exc:
+            if response.is_success:
+                raise ApiResponseError(f"réponse non JSON sur {response.url}") from exc
+            # Ex. 403 du serveur web (page HTML) : l'API n'a même pas été atteinte.
+            raise ApiRequestError(response.status_code, response.text[:200]) from exc
+        if response.is_success:
+            return body
+        err = body.get("erreur") if isinstance(body, dict) else None
+        if isinstance(err, dict):
+            details = err.get("details")
+            detail = f"{err.get('code')} : {err.get('message')}" + (
+                f" {details}" if details else ""
+            )
+        else:
+            detail = str(body)[:300]
+        raise ApiRequestError(response.status_code, detail)
+
+    def get(self, path: str, **params: Any) -> Any:
+        clean = {k: v for k, v in params.items() if v is not None}
+        return self.check(self.request("GET", path, params=clean))
+
+    def post(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:
+        body = self.check(self.request("POST", path, json=payload))
+        if not isinstance(body, dict) or "id" not in body:
+            raise ApiResponseError(f"accusé d'écriture invalide sur {path}")
+        return body
+
+    def all(self, path: str, *, limit: int | None = None, **params: Any) -> list[dict[str, Any]]:
+        items: list[dict[str, Any]] = []
+        page = 1
+        while True:
+            body = self.get(path, page=page, par_page=PAGE_SIZE, **params)
+            if not isinstance(body, dict) or not isinstance(body.get("data"), list):
+                raise ApiResponseError(f"liste attendue sur {path}")
+            items.extend(body["data"])
+            pages = int((body.get("meta") or {}).get("pages") or 1)
+            if page >= pages or not body["data"] or (limit and len(items) >= limit):
+                return items[:limit] if limit else items
+            page += 1
+
+
+def load_entity_facts(path: Path) -> dict[str, dict[str, Any]]:
+    """Faits vérifiés (dates de fondation et leur source) par nom d'entité."""
+    if not path.exists():
+        return {}
+    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    facts = data.get("facts") or {}
+    return {str(name): dict(values) for name, values in facts.items()}
+
+
+class ProfApiClient:
+    """Lecture du référentiel dans l'app de référence, écritures dans l'app de l'équipe."""
+
+    def __init__(
+        self,
+        reference: _Api,
+        equipe: _Api,
+        *,
+        entity_facts: dict[str, dict[str, Any]] | None = None,
+    ) -> None:
+        self._ref = reference
+        self._eq = equipe
+        self._facts = entity_facts or {}
+        self._known: dict[str, dict[str, int]] = {}  # chemin → clé d'idempotence → id
+        self._cycle = ""
+
+    @classmethod
+    def from_settings(cls, settings: Settings) -> ProfApiClient:
+        if settings.reference_api_key is None or settings.equipe_api_key is None:
+            raise ApiRequestError(
+                401,
+                "VEILLEUR_REFERENCE_API_KEY et VEILLEUR_EQUIPE_API_KEY sont requises "
+                "dans .env en mode prof",
+            )
+        common: dict[str, Any] = {
+            "user_agent": f"AgentVeilleur/{__version__}",
+            "timeout_s": settings.api_timeout_s,
+            "max_retries": settings.api_max_retries,
+        }
+        return cls(
+            _Api(
+                settings.reference_api_url,
+                settings.reference_api_key.get_secret_value(),
+                **common,
+            ),
+            _Api(settings.equipe_api_url, settings.equipe_api_key.get_secret_value(), **common),
+            entity_facts=load_entity_facts(settings.entity_facts_file),
+        )
+
+    def close(self) -> None:
+        self._ref.close()
+        self._eq.close()
+
+    def __enter__(self) -> ProfApiClient:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self.close()
+
+    # ─── Lecture ──────────────────────────────────────────────────
+
+    def health(self) -> bool:
+        try:
+            self._eq.get("/me")
+            self._ref.get("/me")
+        except (ApiRequestError, ApiUnavailableError, ApiResponseError):
+            return False
+        return True
+
+    def list_themes(self, *, active_only: bool = True) -> list[Theme]:
+        themes = [m.theme_from_prof(t) for t in self._ref.all("/thematiques")]
+        return [t for t in themes if t.active or not active_only]
+
+    def list_entities(
+        self, theme_id: int | None = None, *, active_only: bool = True
+    ) -> list[Entity]:
+        rows = self._ref.all("/entites", thematique_id=theme_id)
+        entities = [m.entity_from_prof(e, self._facts) for e in rows]
+        return [
+            e
+            for e in entities
+            if (theme_id is None or e.theme_id == theme_id) and (e.active or not active_only)
+        ]
+
+    def list_opportunities(
+        self, theme_id: int | None = None, since: Any = None, limit: int = 100
+    ) -> list[Opportunity]:
+        rows = self._eq.all(
+            "/opportunites",
+            limit=limit,
+            thematique_id=theme_id,
+            since=since.isoformat() if since else None,
+        )
+        return [o for o in map(m.opportunity_from_prof, rows) if o is not None]
+
+    def list_questions(self, status: str | None = None) -> list[Question]:
+        questions = [q for q in map(m.question_from_prof, self._eq.all("/questions")) if q]
+        return [q for q in questions if status is None or q.status == status]
+
+    # ─── Écriture (idempotente) ───────────────────────────────────
+
+    def set_cycle(self, run_id: str) -> None:
+        """Identifiant du cycle en cours, repris dans les logs envoyés à l'équipe."""
+        self._cycle = run_id
+
+    def _known_keys(self, path: str) -> dict[str, int]:
+        if path not in self._known:
+            rows = self._eq.all(path, inclure_supprimes=1)
+            kind = path.strip("/")
+            self._known[path] = {m.key_of(r, kind): int(r["id"]) for r in rows}
+        return self._known[path]
+
+    def _create(self, path: str, key: str, payload: dict[str, Any]) -> WriteResult:
+        known = self._known_keys(path)
+        if key in known:
+            return WriteResult(id=known[key], status="duplicate")
+        body = self._eq.post(path, payload)
+        known[key] = int(body["id"])
+        return WriteResult(id=int(body["id"]), status="created")
+
+    def _log(self, payload: dict[str, Any]) -> None:
+        """Un log perdu ne doit jamais faire échouer l'écriture qu'il décrit."""
+        try:
+            self._eq.post("/logs", payload)
+        except (ApiRequestError, ApiUnavailableError, ApiResponseError) as exc:
+            log.warning("log non envoyé à l'app de l'équipe : %s", exc)
+
+    def create_opportunity(self, opportunity: OpportunityCreate) -> WriteResult:
+        payload = m.opportunity_to_prof(OpportunityCreate.model_validate(opportunity.model_dump()))
+        result = self._create("/opportunites", opportunity.idempotency_key, payload)
+        if result.created:
+            self._log(
+                m.write_log(
+                    self._cycle,
+                    "ecriture",
+                    f"opportunites/{result.id}",
+                    payload["score_justification"],
+                    payload["sources"],
+                )
+            )
+        return result
+
+    def create_question(self, question: QuestionCreate) -> WriteResult:
+        payload = m.question_to_prof(QuestionCreate.model_validate(question.model_dump()))
+        result = self._create("/questions", question.idempotency_key, payload)
+        if result.created:
+            self._log(
+                m.write_log(
+                    self._cycle,
+                    "question",
+                    f"questions/{result.id}",
+                    question.context or question.question,
+                    payload["sources"],
+                )
+            )
+        return result
+
+    def record_run(self, run_id: str, summary: dict[str, Any], failed: str | None = None) -> None:
+        self._log(m.run_log(run_id, summary, failed=failed))
+
+    # ─── Administration : refusée, le référentiel appartient au prof ─
+
+    def create_theme(self, theme: ThemeCreate) -> Theme:
+        raise ApiRequestError(405, READ_ONLY)
+
+    def update_theme(self, theme_id: int, changes: ThemeUpdate) -> Theme:
+        raise ApiRequestError(405, READ_ONLY)
+
+    def create_entity(self, entity: EntityCreate) -> Entity:
+        raise ApiRequestError(405, READ_ONLY)
+
+    def update_entity(self, entity_id: int, changes: EntityUpdate) -> Entity:
+        raise ApiRequestError(405, READ_ONLY)

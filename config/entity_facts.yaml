@@ -1,0 +1,11 @@
+# Faits vérifiés sur les entités du référentiel du prof, qui ne les fournit pas.
+# Clé : nom exact de l'entité dans l'app de référence. Règle 4 : une date exacte
+# (AAAA-MM-JJ) et la page qui la prouve, sinon rien. Utilisé pour les anniversaires.
+version: 1
+facts:
+  Olympique Lyonnais:
+    founded: "1950-08-03"
+    source_url: https://fr.wikipedia.org/wiki/Olympique_lyonnais
+  LOSC Lille:
+    founded: "1944-09-23"
+    source_url: https://fr.wikipedia.org/wiki/LOSC_Lille

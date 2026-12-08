@@ -29,6 +29,17 @@ class Settings(BaseSettings):
     api_timeout_s: float = Field(default=10.0, gt=0, le=120)
     api_max_retries: int = Field(default=3, ge=0, le=10)
 
+    # Quelle base l'agent utilise :
+    # - ``mock`` : notre imitation locale (api_base_url / api_key), pour les tests et la démo ;
+    # - ``prof`` : les API du prof. Le référentiel (thématiques, entités) se lit dans l'app de
+    #   référence (clé de lecture) ; opportunités, questions et logs s'écrivent dans l'app de
+    #   l'équipe (clé d'écriture).
+    api_mode: Literal["mock", "prof"] = "mock"
+    reference_api_url: str = "https://reference.dia3.certif.academy/api/v1"
+    reference_api_key: SecretStr | None = None
+    equipe_api_url: str = "https://e4.dia3.certif.academy/api/v1"
+    equipe_api_key: SecretStr | None = None
+
     # Fichiers locaux
     config_dir: Path = Path("config")
     data_dir: Path = Path("data")
@@ -60,6 +71,8 @@ class Settings(BaseSettings):
         """Valeurs à masquer dans les journaux."""
         keys = [
             self.api_key,
+            self.reference_api_key,
+            self.equipe_api_key,
             self.football_data_api_key,
             self.thesportsdb_api_key,
             self.anthropic_api_key,
@@ -67,7 +80,7 @@ class Settings(BaseSettings):
         ]
         return [k.get_secret_value() for k in keys if k is not None]
 
-    @field_validator("api_base_url")
+    @field_validator("api_base_url", "reference_api_url", "equipe_api_url")
     @classmethod
     def _valid_url(cls, value: str) -> str:
         HttpUrl(value)  # lève une ValidationError si l'URL est invalide
@@ -80,6 +93,10 @@ class Settings(BaseSettings):
             self.llm_provider
         )
         return key.get_secret_value() if key else None
+
+    @property
+    def entity_facts_file(self) -> Path:
+        return self.config_dir / "entity_facts.yaml"
 
     @property
     def sources_file(self) -> Path:

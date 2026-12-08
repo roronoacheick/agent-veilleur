@@ -192,3 +192,4 @@ class Question(QuestionCreate):
 
     id: int = Field(gt=0)
     status: str = "open"
+    answer: str | None = None  # réponse saisie par un humain (app de l'équipe)
