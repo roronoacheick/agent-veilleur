@@ -85,7 +85,7 @@ llm:
   model: claude-haiku-5-5          # modèle Claude (fournisseur anthropic)
   groq_model: openai/gpt-oss-20b   # modèle Groq : offre gratuite, sortie JSON stricte, cache
   effort: low                      # classement court : peu de réflexion suffit
-  prompt_version: score_v1         # fichier src/veilleur/llm/prompts/score_v1.md
+  prompt_version: score_v2         # fichier src/veilleur/llm/prompts/score_v2.md
   batch_size: 8                    # articles par appel (le prompt système est mis en cache)
   max_candidates_per_run: 30       # au-delà, les candidats attendent le run suivant
   max_output_tokens: 4000

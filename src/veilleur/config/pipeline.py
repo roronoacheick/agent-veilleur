@@ -89,7 +89,7 @@ class LlmConfig(_Cfg):
     model: str = "claude-haiku-5-5"
     groq_model: str = "openai/gpt-oss-20b"  # modèle utilisé quand le fournisseur est groq
     effort: str = Field(default="low", pattern=r"^(low|medium|high|xhigh|max)$")
-    prompt_version: str = Field(default="score_v1", pattern=r"^[a-z0-9_]+$")
+    prompt_version: str = Field(default="score_v2", pattern=r"^[a-z0-9_]+$")
     batch_size: int = Field(default=8, ge=1, le=50)
     max_candidates_per_run: int = Field(default=30, ge=0, le=1000)
     max_output_tokens: int = Field(default=4000, ge=256, le=64000)

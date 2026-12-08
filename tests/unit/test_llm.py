@@ -109,8 +109,13 @@ def test_assessment_requires_reason_when_sensitive() -> None:
 
 
 def test_assessment_requires_question_when_unclear() -> None:
+    # Un doute sans question exploitable n'arrive jamais à un humain : évaluation normale.
+    assessment = Assessment.from_output(out("a1", needs_human=True, question=None))
+    assert assessment.needs_human is False
+    # Construit directement, l'objet reste incohérent et refusé.
+    data = assessment.model_dump() | {"needs_human": True, "question": None}
     with pytest.raises(ValidationError, match="needs_human"):
-        Assessment.from_output(out("a1", needs_human=True, question=None))
+        Assessment.model_validate(data)
 
 
 def test_assessment_bounds_are_enforced() -> None:
@@ -401,3 +406,70 @@ def test_groq_bad_answers_raise(response: httpx.Response) -> None:
 def test_groq_needs_a_key() -> None:
     with pytest.raises(LlmError, match="GROQ_API_KEY"):
         GroqProvider("openai/gpt-oss-20b", max_tokens=4000, api_key=None)
+
+
+# ─── Questions utiles seulement (prompt v2) ───────────────────────
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "Quel est le contenu de cet article concernant les quinze ans d'histoire ?",
+        "Quelles sont les raisons précises pour lesquelles Vitinha ne manque aucun match ?",
+        "Quel est le contexte du transfert avorté de Suzuki et comment affecte-t-il le PSG ?",
+        "Quels joueurs sont concernés et quel est l'impact de cette décision ?",
+        "Pourquoi le club a-t-il pris cette décision ?",
+        "Le PSG joue dimanche",  # pas une question
+    ],
+)
+def test_content_requests_are_never_asked(question: str) -> None:
+    from veilleur.llm.schemas import is_actionable_question
+
+    assert not is_actionable_question(question)
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "L'article parle du « Paris » vainqueur à Lens : s'agit-il du Paris FC ou du PSG ?",
+        "Le transfert est annoncé par un seul média et démenti par le club : attend-on "
+        "une confirmation officielle ?",
+        "Le match OL - LOSC est-il bien maintenu samedi ou reporté ?",
+    ],
+)
+def test_real_doubts_are_asked(question: str) -> None:
+    from veilleur.llm.schemas import is_actionable_question
+
+    assert is_actionable_question(question)
+
+
+def test_useless_question_falls_back_to_a_normal_assessment() -> None:
+    from veilleur.llm.schemas import Assessment, AssessmentOut
+
+    out = AssessmentOut(
+        id="a1",
+        is_opportunity=True,
+        type="hot_news",
+        summary="Vitinha n'a manqué aucun match de Ligue des champions cette saison.",
+        relevance=60,
+        virality=50,
+        explanation="Régularité d'un cadre du PSG.",
+        sensitive=False,
+        sensitive_reason=None,
+        needs_human=True,
+        question="Quelles sont les raisons précises de cette régularité ?",
+        manipulation_suspected=False,
+    )
+    assessment = Assessment.from_output(out)
+    assert assessment.needs_human is False
+    assert assessment.question is None
+    assert assessment.is_opportunity
+
+
+def test_current_prompt_is_v2_and_bans_content_questions() -> None:
+    from tests.helpers import pipeline_config
+
+    assert pipeline_config().llm.prompt_version == "score_v2"
+    text = load_system_prompt("score_v2").text
+    assert "Ne pose JAMAIS de question" in text
+    assert "homonyme" in text
