@@ -22,6 +22,7 @@ from __future__ import annotations
 import logging
 import time
 from collections.abc import Callable, Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -52,6 +53,8 @@ log = logging.getLogger(__name__)
 _RETRYABLE = {500, 502, 503, 504}
 PAGE_SIZE = 200
 LOG_BATCH = 500  # la table logs accepte un tableau de 500 entrées au plus
+WATCHED = ("thematiques", "entites", "sources")
+CURSOR_ACTION = "curseur"
 READ_ONLY = (
     "Le référentiel (thématiques, entités) est géré dans l'app de référence du prof : "
     "il est en lecture seule pour l'agent et son dashboard."
@@ -287,6 +290,28 @@ class ProfApiClient:
     def list_questions(self, status: str | None = None) -> list[Question]:
         questions = [q for q in map(m.question_from_prof, self._eq.all("/questions")) if q]
         return [q for q in questions if status is None or q.status == status]
+
+    # ─── Nouveautés (since) ───────────────────────────────────────
+
+    def changes_since(self, since: datetime | None) -> list[dict[str, Any]]:
+        """Entrées du référentiel créées, modifiées ou supprimées depuis ``since``."""
+        stamp = since.astimezone(UTC).isoformat() if since else None
+        return [
+            {**row, "_table": table}
+            for table in WATCHED
+            for row in self._ref.all(f"/{table}", since=stamp, inclure_supprimes=1)
+        ]
+
+    def load_cursor(self) -> dict[str, Any] | None:
+        body = self._eq.get("/logs", action=CURSOR_ACTION, tri="-id", par_page=1)
+        rows = body.get("data") if isinstance(body, dict) else None
+        if not rows:
+            return None
+        cursor = (rows[0].get("extra") or {}).get("curseur")
+        return cursor if isinstance(cursor, dict) else None
+
+    def save_cursor(self, cursor: dict[str, Any], reason: str) -> None:
+        self._log(m.cursor_log(self._cycle, cursor, reason))
 
     # ─── Écriture (idempotente) ───────────────────────────────────
 

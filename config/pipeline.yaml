@@ -108,6 +108,8 @@ scheduler:
   jitter_seconds: 60             # évite de frapper toutes les sources à heure fixe
   run_on_start: true
   misfire_grace_seconds: 300     # un run manqué (machine en veille) est rattrapé une fois
+  watch_seconds: 120             # nouveautés du référentiel lues avec since (0 = désactivé)
+  watch_margin_seconds: 120      # marge de relecture : une écriture tardive n'est pas ratée
 
 # Règle 9 : point de reprise SQLite (data/state.sqlite3).
 state:

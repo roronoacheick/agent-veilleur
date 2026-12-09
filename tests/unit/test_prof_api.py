@@ -73,8 +73,8 @@ class FakeProf:
             return httpx.Response(403, text="<html>403 Forbidden</html>")
         if request.method != "GET":
             return httpx.Response(403, json={"erreur": {"code": "lecture_seule", "message": "x"}})
-        rows = {"thematiques": self.themes, "entites": self.entities}[_name(request)]
-        return self._page(rows, request)
+        rows = {"thematiques": self.themes, "entites": self.entities, "sources": []}
+        return self._page(rows[_name(request)], request)
 
     def equipe(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
@@ -113,6 +113,10 @@ class FakeProf:
 
     @staticmethod
     def _page(rows: list[dict[str, Any]], request: httpx.Request) -> httpx.Response:
+        if action := request.url.params.get("action"):
+            rows = [r for r in rows if r.get("action") == action]
+        if request.url.params.get("tri") == "-id":
+            rows = sorted(rows, key=lambda r: -r["id"])
         size = int(request.url.params.get("par_page", 50))
         page = int(request.url.params.get("page", 1))
         chunk = rows[(page - 1) * size : page * size]
@@ -507,3 +511,28 @@ def test_full_run_writes_to_team_base_and_logs_the_cycle(prof: FakeProf) -> None
     actions = [e["action"] for e in prof.tables["logs"]]
     assert actions == ["ecriture", "resume", "resume"]
     assert prof.tables["logs"][0]["cycle"] == first.run_id
+
+
+def test_changes_are_read_with_since_on_the_whole_referential(prof: FakeProf) -> None:
+    since = datetime(2026, 12, 9, 22, 0, tzinfo=UTC)
+    rows = _client(prof).changes_since(since)
+
+    reads = prof.requests
+    assert sorted(_name(r) for r in reads) == ["entites", "sources", "thematiques"]
+    assert {r.url.params["since"] for r in reads} == {"2026-12-09T22:00:00+00:00"}
+    assert {r.url.params["inclure_supprimes"] for r in reads} == {"1"}
+    assert {row["_table"] for row in rows} == {"thematiques", "entites"}
+
+
+def test_cursor_is_kept_in_the_team_app(prof: FakeProf) -> None:
+    client = _client(prof)
+    assert client.load_cursor() is None
+
+    client.save_cursor({"depuis": "2026-12-09T22:00:00+00:00", "vus": []}, "premier passage")
+    client.save_cursor({"depuis": "2026-12-09T22:02:00+00:00", "vus": ["entites:3:x"]}, "Lens")
+
+    assert _client(prof).load_cursor() == {
+        "depuis": "2026-12-09T22:02:00+00:00",
+        "vus": ["entites:3:x"],
+    }
+    assert {r["action"] for r in prof.tables["logs"]} == {"curseur"}

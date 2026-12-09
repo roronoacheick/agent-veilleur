@@ -246,6 +246,12 @@ Jinja2, Tailwind, HTMX, Chart.js et SSE. Elle se met à jour en direct pendant l
 - **Exécution autonome** (`veilleur schedule`) : APScheduler lance un run à intervalle régulier
   (réglable dans `config/pipeline.yaml`). Il n'y a jamais deux runs en même temps, les runs manqués
   sont regroupés en un seul, et un run en échec est journalisé sans arrêter l'agent.
+- **Réaction aux nouveautés** (mode `prof`) : toutes les 2 minutes, l'agent lit seulement ce qui a
+  changé dans le référentiel (`since`). Le curseur est l'heure du début de la lecture, relue avec
+  2 minutes de marge, et les entrées déjà vues (id + `updated_at`) sont écartées. Le curseur est
+  gardé dans l'app de l'équipe (log `curseur`), il survit donc à un redéploiement. Une nouveauté
+  lance un cycle tout de suite ; une entrée modifiée met à jour ce que l'agent connaît, elle ne
+  crée rien.
 - **Logs de confiance** : chaque décision est écrite en JSON dans `data/logs/trust-AAAA-MM-JJ.jsonl`.
   On y trouve les sources lues ou refusées, les articles mis en quarantaine, les tokens et le coût
   du LLM, et chaque opportunité avec son score justifié, ses sources et son flag sensible. On y
@@ -304,7 +310,8 @@ change pas : seule la frontière est traduite
   `extra.cle_idempotence` et les entrées existantes (supprimées comprises) sont relues avant
   la première écriture. Une création qui échoue (délai dépassé, erreur 5xx) n'est jamais
   renvoyée à l'aveugle : la base est relue d'abord, car l'école a pu l'enregistrer.
-- **Logs** : une ligne par écriture (`ecriture`, `question`) et un `resume` par cycle.
+- **Logs** : une ligne par écriture (`ecriture`, `question`), un `resume` par cycle et un
+  `curseur` à chaque nouveauté lue dans le référentiel.
 - Le référentiel est en **lecture seule** : le dashboard refuse de le modifier.
 - Le serveur refuse les clients anonymes : l'agent s'annonce toujours `AgentVeilleur/<version>`.
 

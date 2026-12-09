@@ -6,10 +6,11 @@ import argparse
 import signal
 import sys
 from collections.abc import Sequence
+from datetime import timedelta
 from typing import Any
 
 from veilleur import __version__
-from veilleur.api_client import ApiError, make_api
+from veilleur.api_client import ApiError, ProfApiClient, make_api
 from veilleur.bootstrap import build_agent
 from veilleur.config import Settings, load_pipeline_config, load_sources
 from veilleur.pipeline import ResumeResult, RunReport
@@ -139,19 +140,32 @@ def cmd_run(settings: Settings, *, dry_run: bool, limit: int) -> int:
 def cmd_schedule(settings: Settings) -> int:
     """Mode autonome : un run toutes les N minutes, jusqu'à l'arrêt (Ctrl-C, SIGTERM)."""
     from veilleur.runtime.scheduler import build_scheduler
+    from veilleur.runtime.watcher import ChangeWatcher
 
     configure_logging(settings.log_level, settings.log_format, secrets=settings.secret_values())
     config = load_pipeline_config(settings.pipeline_file)
     agent = build_agent(settings, mirror_journal_to_log=True)
-    scheduler = build_scheduler(agent.pipeline, config.scheduler, lock=agent.run_lock)
+    watcher = (
+        ChangeWatcher(agent.api, margin=timedelta(seconds=config.scheduler.watch_margin_seconds))
+        if isinstance(agent.api, ProfApiClient)
+        else None
+    )
+    scheduler = build_scheduler(
+        agent.pipeline, config.scheduler, lock=agent.run_lock, watcher=watcher
+    )
 
     def stop(signum: int, _frame: Any) -> None:
         scheduler.shutdown(wait=False)
 
     signal.signal(signal.SIGTERM, stop)
     print(
-        f"Agent veilleur autonome : un run toutes les {config.scheduler.interval_minutes} min "
-        "(Ctrl-C pour arrêter)",
+        f"Agent veilleur autonome : un run toutes les {config.scheduler.interval_minutes} min"
+        + (
+            f", nouveautés lues toutes les {config.scheduler.watch_seconds} s"
+            if watcher and config.scheduler.watch_seconds
+            else ""
+        )
+        + " (Ctrl-C pour arrêter)",
         file=sys.stderr,
     )
     try:
