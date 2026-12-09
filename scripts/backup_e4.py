@@ -30,6 +30,16 @@ def load_env() -> dict[str, str]:
     return env
 
 
+def client_for(env: dict[str, str]) -> httpx.Client:
+    base = env.get("VEILLEUR_EQUIPE_API_URL", "https://e4.dia3.certif.academy/api/v1").rstrip("/")
+    key = env.get("VEILLEUR_EQUIPE_API_KEY", "")
+    return httpx.Client(
+        base_url=base,
+        headers={"Authorization": f"Bearer {key}", "User-Agent": UA, "Accept": "application/json"},
+        timeout=30,
+    )
+
+
 def all_rows(client: httpx.Client, path: str) -> list[dict]:
     rows: list[dict] = []
     page = 1
@@ -46,35 +56,33 @@ def all_rows(client: httpx.Client, path: str) -> list[dict]:
         time.sleep(0.6)  # respect des 120 req/min
 
 
-def main() -> int:
-    env = load_env()
-    base = env.get("VEILLEUR_EQUIPE_API_URL", "https://e4.dia3.certif.academy/api/v1").rstrip("/")
-    key = env.get("VEILLEUR_EQUIPE_API_KEY")
-    if not key:
-        print("VEILLEUR_EQUIPE_API_KEY manquante", flush=True)
-        return 1
-    client = httpx.Client(
-        base_url=base,
-        headers={"Authorization": f"Bearer {key}", "User-Agent": UA, "Accept": "application/json"},
-        timeout=30,
-    )
-    snapshot: dict[str, object] = {
-        "pris_le": datetime.now(UTC).isoformat(),
-        "base": base,
-    }
+def do_backup(env: dict[str, str], out_dir: str | None = None) -> dict[str, int]:
+    """Sauvegarde les trois tables et écrit les fichiers. Renvoie les décomptes."""
+    client = client_for(env)
+    snapshot: dict[str, object] = {"pris_le": datetime.now(UTC).isoformat(), "base": "e4"}
+    counts: dict[str, int] = {}
     for res in ("opportunites", "questions", "logs"):
-        snapshot[res] = all_rows(client, "/" + res)
+        rows = all_rows(client, "/" + res)
+        snapshot[res] = rows
+        counts[res] = len(rows)
         time.sleep(0.6)
-    out = Path(os.environ.get("BACKUP_DIR", "backups"))
+    out = Path(out_dir or os.environ.get("BACKUP_DIR", "backups"))
     out.mkdir(parents=True, exist_ok=True)
     ts = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
     payload = json.dumps(snapshot, ensure_ascii=False, indent=1)
     (out / f"e4-{ts}.json").write_text(payload, encoding="utf-8")
     (out / "latest.json").write_text(payload, encoding="utf-8")
+    return counts
+
+
+def main() -> int:
+    env = load_env()
+    if not env.get("VEILLEUR_EQUIPE_API_KEY"):
+        print("VEILLEUR_EQUIPE_API_KEY manquante", flush=True)
+        return 1
+    c = do_backup(env)
     print(
-        f"backup OK : opportunites={len(snapshot['opportunites'])} "  # type: ignore[arg-type]
-        f"questions={len(snapshot['questions'])} logs={len(snapshot['logs'])} "  # type: ignore[arg-type]
-        f"-> {out}/e4-{ts}.json",
+        f"backup OK : opportunites={c['opportunites']} questions={c['questions']} logs={c['logs']}",
         flush=True,
     )
     return 0
