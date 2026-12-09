@@ -140,7 +140,7 @@ def cmd_schedule(settings: Settings) -> int:
     """Mode autonome : un run toutes les N minutes, jusqu'à l'arrêt (Ctrl-C, SIGTERM)."""
     from veilleur.runtime.scheduler import build_scheduler
 
-    configure_logging(settings.log_level, settings.log_format)
+    configure_logging(settings.log_level, settings.log_format, secrets=settings.secret_values())
     config = load_pipeline_config(settings.pipeline_file)
     agent = build_agent(settings, mirror_journal_to_log=True)
     scheduler = build_scheduler(agent.pipeline, config.scheduler, lock=agent.run_lock)
@@ -169,7 +169,7 @@ def cmd_dashboard(settings: Settings, host: str, port: int) -> int:
 
     from veilleur.dashboard import DashboardData, JournalReader, RunTrigger, create_app
 
-    configure_logging(settings.log_level, settings.log_format)
+    configure_logging(settings.log_level, settings.log_format, secrets=settings.secret_values())
 
     def run_now() -> str:
         agent = build_agent(settings)
@@ -186,8 +186,24 @@ def cmd_dashboard(settings: Settings, host: str, port: int) -> int:
     api = make_api(settings)
     state = StateStore(settings.state_file)
     data = DashboardData(api, state, JournalReader(settings.logs_dir))
-    app = create_app(data, run_trigger=RunTrigger(run_now))
-    print(f"Salle de contrôle : http://{host}:{port}", file=sys.stderr)
+    token = settings.dashboard_token.get_secret_value() if settings.dashboard_token else None
+    app = create_app(
+        data,
+        run_trigger=RunTrigger(run_now),
+        readonly=settings.dashboard_readonly,
+        token=token,
+    )
+    local = host in {"127.0.0.1", "::1", "localhost"}
+    if not local and not settings.dashboard_readonly and token is None:
+        # Exposé au réseau sans protection : les boutons d'écriture (dont « Lancer un run »,
+        # qui écrit en production) seraient accessibles à tous. Préférer la lecture seule.
+        print(
+            "  ⚠ dashboard exposé sans protection : définir VEILLEUR_DASHBOARD_READONLY=true "
+            "pour une démo publique, ou VEILLEUR_DASHBOARD_TOKEN pour un accès distant.",
+            file=sys.stderr,
+        )
+    mode = "lecture seule" if settings.dashboard_readonly else "écriture activée"
+    print(f"Salle de contrôle : http://{host}:{port} ({mode})", file=sys.stderr)
     try:
         # Le flux SSE garde des connexions ouvertes : arrêt rapide sur Ctrl-C.
         uvicorn.run(app, host=host, port=port, log_level="warning", timeout_graceful_shutdown=2)

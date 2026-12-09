@@ -15,6 +15,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from veilleur.config.pipeline import CollectionConfig
+from veilleur.security.net import is_internal_host
 from veilleur.security.rate_limiter import DomainRateLimiter
 from veilleur.security.robots import RobotsPolicy, user_agent_token
 
@@ -56,7 +57,9 @@ class PoliteFetcher:
     ) -> None:
         self._config = config
         self._headers = {"User-Agent": user_agent}
-        self._client = client or httpx.Client(timeout=config.timeout_s, follow_redirects=True)
+        # follow_redirects=False : on suit les redirections à la main pour vérifier
+        # l'hôte de CHAQUE saut (anti-SSRF). Au plus _MAX_REDIRECTS sauts.
+        self._client = client or httpx.Client(timeout=config.timeout_s, follow_redirects=False)
         self._rate = rate_limiter or DomainRateLimiter()
         self._validators: dict[str, dict[str, str]] = {}
         self.robots = RobotsPolicy(
@@ -68,12 +71,42 @@ class PoliteFetcher:
             clock=clock,
         )
 
+    _MAX_REDIRECTS = 5
+
+    @staticmethod
+    def _guard(url: str) -> None:
+        if is_internal_host(urlsplit(url).hostname or ""):
+            raise FetchDeniedError(url, "cible interne ou privée refusée (anti-SSRF)")
+
+    def _open(self, url: str, headers: dict[str, str]) -> tuple[httpx.Response, str]:
+        """Ouvre l'URL en suivant les redirections, en refusant tout saut vers une cible interne."""
+        current = url
+        for _ in range(self._MAX_REDIRECTS + 1):
+            self._guard(current)
+            request = self._client.build_request("GET", current, headers=headers)
+            response = self._client.send(request, stream=True)
+            # Vrais codes de redirection seulement (304 « non modifié » est un 3xx, pas une redir.).
+            if response.status_code in (301, 302, 303, 307, 308):
+                location = response.headers.get("location")
+                response.close()
+                if not location:
+                    raise FetchError(f"redirection sans destination pour {url}")
+                current = str(httpx.URL(current).join(location))
+                continue
+            return response, current
+        raise FetchError(f"trop de redirections pour {url}")
+
     def _fetch_robots(self, url: str) -> tuple[int, str]:
         try:
-            response = self._client.get(url, headers=self._headers)
-        except httpx.HTTPError:
+            response, _ = self._open(url, self._headers)
+            try:
+                return response.status_code, self._read_capped(response).decode("utf-8", "replace")
+            finally:
+                response.close()
+        except FetchDeniedError:
+            return 0, ""  # robots.txt sur une cible interne : tout interdit par prudence
+        except (httpx.HTTPError, FetchError):
             return 0, ""
-        return response.status_code, response.text
 
     def get(
         self, url: str, *, per_minute: int = 30, headers: dict[str, str] | None = None
@@ -85,7 +118,8 @@ class PoliteFetcher:
         self._rate.wait(urlsplit(url).netloc, per_minute)
         headers = {**self._headers, **(headers or {}), **self._validators.get(url, {})}
         try:
-            with self._client.stream("GET", url, headers=headers) as response:
+            response, _ = self._open(url, headers)
+            try:
                 if response.status_code == 304:
                     return FetchResult(url, 304, b"", not_modified=True)
                 if response.status_code >= 400:
@@ -93,6 +127,8 @@ class PoliteFetcher:
                         f"HTTP {response.status_code} pour {url}", response.status_code
                     )
                 content = self._read_capped(response)
+            finally:
+                response.close()
         except httpx.HTTPError as exc:
             raise FetchError(f"{type(exc).__name__} pour {url}") from exc
 

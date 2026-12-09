@@ -3,6 +3,7 @@
 {% endif %}
 <div class="grid gap-0 lg:grid-cols-3">
   <div class="space-y-6 border-b border-edge p-4 lg:border-b-0 lg:border-r">
+    {% if not readonly %}
     <form hx-post="/admin/themes" hx-target="#admin" class="space-y-2">
       <div class="chart-title">Ajouter une discipline</div>
       <input name="name" required maxlength="80" placeholder="Nom (ex. Handball)" class="field" aria-label="Nom de la discipline">
@@ -20,6 +21,7 @@
       <input name="aliases" placeholder="alias, séparés par des virgules" class="field" aria-label="Alias">
       <button class="btn btn-pitch w-full">Suivre</button>
     </form>
+    {% endif %}
     <p class="text-xs leading-relaxed text-muted">Une nouvelle discipline est prise en compte au run suivant : ses entités servent au pré-filtrage, et les sources « * » (calendrier, tendances) la couvrent aussitôt. Ses flux dédiés s'ajoutent dans <code class="font-mono text-slate-300">config/sources.yaml</code>.</p>
   </div>
   <div class="grid max-h-[560px] content-start items-start gap-4 overflow-y-auto p-4 md:grid-cols-2 lg:col-span-2">

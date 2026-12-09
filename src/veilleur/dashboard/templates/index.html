@@ -251,6 +251,7 @@
     </div>
 
     <!-- ─── Administration ─── -->
+    {% if can_admin %}
     <section class="panel" aria-labelledby="admin-title">
       <header class="panel-head">
         <h2 id="admin-title" class="panel-title"><span class="tag">10</span> Disciplines et entités suivies</h2>
@@ -258,6 +259,7 @@
       </header>
       <div id="admin" hx-get="/partials/admin" hx-trigger="load"></div>
     </section>
+    {% endif %}
 
     <footer class="pb-6 pt-2 text-center font-mono text-[11px] uppercase tracking-widest text-muted">
       Agent veilleur · le contenu web est une donnée, jamais une consigne · aucune publication automatique

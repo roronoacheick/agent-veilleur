@@ -131,14 +131,33 @@ class JsonFormatter(logging.Formatter):
         return json.dumps(payload, ensure_ascii=False, default=_default)
 
 
-def configure_logging(level: str = "INFO", fmt: str = "text") -> None:
+class _ScrubbingFormatter(logging.Formatter):
+    """Masque les secrets connus dans la sortie formatée (message, champs, traceback)."""
+
+    def __init__(self, inner: logging.Formatter, secrets: Iterable[str]) -> None:
+        super().__init__()
+        self._inner = inner
+        self._secrets = [s for s in secrets if s and len(s) >= 4]
+
+    def format(self, record: logging.LogRecord) -> str:
+        out = self._inner.format(record)
+        for secret in self._secrets:
+            out = out.replace(secret, _MASK)
+        return out
+
+
+def configure_logging(
+    level: str = "INFO", fmt: str = "text", *, secrets: Iterable[str] = ()
+) -> None:
     handler = logging.StreamHandler(sys.stderr)
-    if fmt == "json":
-        handler.setFormatter(JsonFormatter())
-    else:
-        handler.setFormatter(
-            logging.Formatter("%(asctime)s %(levelname)-7s %(name)s · %(message)s", "%H:%M:%S")
-        )
+    inner: logging.Formatter = (
+        JsonFormatter()
+        if fmt == "json"
+        else logging.Formatter("%(asctime)s %(levelname)-7s %(name)s · %(message)s", "%H:%M:%S")
+    )
+    # Dernière barrière : aucun secret connu ne doit apparaître dans les logs, même via
+    # un message d'erreur ou une trace d'exception.
+    handler.setFormatter(_ScrubbingFormatter(inner, secrets))
     root = logging.getLogger()
     root.handlers[:] = [handler]
     root.setLevel(level)

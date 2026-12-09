@@ -12,6 +12,7 @@ formulaire d'un autre site sans pré-vol CORS) ; écoute sur 127.0.0.1 par défa
 from __future__ import annotations
 
 import asyncio
+import hmac
 import json
 import threading
 from collections.abc import AsyncIterator, Callable
@@ -131,17 +132,13 @@ def filters_from(
     )
 
 
-def require_htmx(hx_request: Annotated[str | None, Header()] = None) -> None:
-    """Protection CSRF simple : les écritures viennent du dashboard (HTMX) uniquement."""
-    if hx_request != "true":
-        raise HTTPException(403, "action réservée au dashboard")
-
-
 def create_app(
     data: DashboardData,
     *,
     run_trigger: RunTrigger | None = None,
     poll_interval_s: float = 1.0,
+    readonly: bool = False,
+    token: str | None = None,
 ) -> FastAPI:
     app = FastAPI(title="Agent veilleur — dashboard", version=__version__, docs_url=None)
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
@@ -168,7 +165,8 @@ def create_app(
             "index.html",
             themes=data.themes(),
             types=[t.value for t in OpportunityType],
-            can_run=run_trigger is not None,
+            can_run=run_trigger is not None and not readonly,
+            can_admin=not readonly,
         )
 
     @app.get("/partials/kpis", response_class=HTMLResponse)
@@ -222,7 +220,9 @@ def create_app(
 
     @app.get("/partials/admin", response_class=HTMLResponse)
     def admin(request: Request, error: str | None = None) -> HTMLResponse:
-        return render(request, "partials/admin.html", admin=data.admin(), error=error)
+        return render(
+            request, "partials/admin.html", admin=data.admin(), error=error, readonly=readonly
+        )
 
     @app.get("/api/costs")
     def costs() -> JSONResponse:
@@ -312,7 +312,24 @@ def create_app(
             response.headers["HX-Trigger"] = "themes-changed"
         return response
 
-    guard = [Depends(require_htmx)]
+    def require_write(
+        hx_request: Annotated[str | None, Header()] = None,
+        x_dashboard_token: Annotated[str | None, Header()] = None,
+    ) -> None:
+        # CSRF : l'écriture vient du dashboard (HTMX). Si un jeton est configuré, il est exigé
+        # (comparaison à temps constant), ce qui permet un accès distant maîtrisé.
+        if hx_request != "true":
+            raise HTTPException(403, "action réservée au dashboard")
+        if token is not None and not (
+            x_dashboard_token and hmac.compare_digest(x_dashboard_token, token)
+        ):
+            raise HTTPException(401, "jeton du dashboard manquant ou invalide")
+
+    if readonly:
+        # Démo publique sûre : aucune route d'écriture n'existe (ni admin, ni lancement de run).
+        return app
+
+    guard = [Depends(require_write)]
 
     @app.post("/admin/themes", response_class=HTMLResponse, dependencies=guard)
     def create_theme(

@@ -29,6 +29,11 @@ class Settings(BaseSettings):
     api_timeout_s: float = Field(default=10.0, gt=0, le=120)
     api_max_retries: int = Field(default=3, ge=0, le=10)
 
+    # Dashboard : en lecture seule, aucune route d'écriture n'est exposée (démo publique sûre).
+    # Un jeton rend les écritures accessibles à distance sans passer en lecture seule.
+    dashboard_readonly: bool = False
+    dashboard_token: SecretStr | None = None
+
     # Quelle base l'agent utilise :
     # - ``mock`` : notre imitation locale (api_base_url / api_key), pour les tests et la démo ;
     # - ``prof`` : les API du prof. Le référentiel (thématiques, entités) se lit dans l'app de
@@ -71,6 +76,7 @@ class Settings(BaseSettings):
         """Valeurs à masquer dans les journaux."""
         keys = [
             self.api_key,
+            self.dashboard_token,
             self.reference_api_key,
             self.equipe_api_key,
             self.football_data_api_key,
