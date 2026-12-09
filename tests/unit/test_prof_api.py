@@ -9,7 +9,7 @@ from typing import Any
 import httpx
 import pytest
 
-from veilleur.api_client import ApiRequestError, ProfApiClient
+from veilleur.api_client import ApiRequestError, ApiUnavailableError, ProfApiClient
 from veilleur.api_client import prof_mapping as m
 from veilleur.api_client.prof import _Api, load_entity_facts
 from veilleur.domain.keys import idempotency_key
@@ -64,6 +64,7 @@ class FakeProf:
         }
         self.requests: list[httpx.Request] = []
         self.throttle_next = 0
+        self.post_failures: list[str] = []  # « after_write », « before_write » ou « 503 »
 
     def reference(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
@@ -82,6 +83,11 @@ class FakeProf:
         table = self.tables[_name(request)]
         if request.method == "GET":
             return self._page(table, request)
+        failure = self.post_failures.pop(0) if self.post_failures else None
+        if failure == "before_write":
+            raise httpx.ReadTimeout("délai dépassé", request=request)
+        if failure == "503":
+            return httpx.Response(503, json={"erreur": {}})
         body = json.loads(request.content)
         if _name(request) == "opportunites":
             missing = REQUIRED - body.keys()
@@ -93,6 +99,8 @@ class FakeProf:
                 )
         row = {**body, "id": len(table) + 1, "created_at": "2026-12-08T15:00:00Z"}
         table.append(row)
+        if failure == "after_write":
+            raise httpx.ReadTimeout("délai dépassé après l'enregistrement", request=request)
         return httpx.Response(201, json=row)
 
     @staticmethod
@@ -247,6 +255,41 @@ def test_same_opportunity_is_never_written_twice_even_after_restart(prof: FakePr
     assert len(prof.tables["opportunites"]) == 1
     listing = [r for r in prof.requests if r.method == "GET" and _name(r) == "opportunites"]
     assert listing[-1].url.params["inclure_supprimes"] == "1"  # une suppression humaine reste
+
+
+def test_timeout_after_server_write_is_not_sent_again(prof: FakeProf) -> None:
+    prof.post_failures = ["after_write"]
+    with _client(prof) as api:
+        result = api.create_opportunity(_opportunity())
+        assert api.create_opportunity(_opportunity()).status == "duplicate"
+    assert result.status == "created"
+    assert result.id == 1
+    assert len(prof.tables["opportunites"]) == 1
+
+
+@pytest.mark.parametrize("failure", ["before_write", "503"])
+def test_failed_write_not_recorded_is_retried_once(prof: FakeProf, failure: str) -> None:
+    prof.post_failures = [failure]
+    with _client(prof) as api:
+        assert api.create_opportunity(_opportunity()).created
+    assert len(prof.tables["opportunites"]) == 1
+    posts = [r for r in prof.requests if r.method == "POST" and _name(r) == "opportunites"]
+    assert len(posts) == 2
+
+
+def test_write_gives_up_after_max_retries(prof: FakeProf) -> None:
+    prof.post_failures = ["503"] * 4
+    with _client(prof) as api, pytest.raises(ApiUnavailableError):
+        api.create_opportunity(_opportunity())
+    assert prof.tables["opportunites"] == []
+
+
+def test_log_is_retried_rather_than_lost(prof: FakeProf) -> None:
+    with _client(prof) as api:
+        api.create_opportunity(_opportunity())
+        prof.post_failures = ["503"]
+        api.record_run("cycle-1", {"created": 1})
+    assert [row["action"] for row in prof.tables["logs"]] == ["ecriture", "resume"]
 
 
 def test_sensitive_single_source_is_flagged(prof: FakeProf) -> None:
