@@ -95,6 +95,8 @@ class FakeProf:
                 return httpx.Response(422, json={"erreur": {"code": "validation"}})
             start = len(table) + 1
             table.extend({**row, "id": start + i} for i, row in enumerate(body))
+            if failure == "after_write":
+                raise httpx.ReadTimeout("délai dépassé après l'enregistrement", request=request)
             ids = list(range(start, start + len(body)))
             return httpx.Response(201, json={"crees": len(body), "ids": ids})
         if _name(request) == "opportunites":
@@ -412,6 +414,29 @@ def test_each_llm_call_is_declared_in_one_batch_at_end_of_cycle(prof: FakeProf) 
     assert failed["doutes"] == "JSON non conforme"
     assert "tentative 2" in failed["raison"]
     assert summary["action"] == "resume"
+
+
+def test_slow_server_never_doubles_a_batch_of_logs(prof: FakeProf) -> None:
+    # Bug du 09/12 : lot enregistré, réponse perdue, lot renvoyé → tokens comptés deux fois.
+    prof.post_failures = ["after_write"]
+    with _client(prof) as api:
+        api.record_run("c-005", {"created": 1}, llm_calls=[_call(), _call()])
+    assert [e["action"] for e in prof.tables["logs"]] == ["appel_llm", "appel_llm", "resume"]
+
+
+def test_slow_server_never_doubles_a_single_log(prof: FakeProf) -> None:
+    with _client(prof) as api:
+        api.set_cycle("c-006")
+        prof.post_failures = ["", "after_write"]  # l'opportunité passe, son log traîne
+        api.create_opportunity(_opportunity())
+    assert [e["action"] for e in prof.tables["logs"]] == ["ecriture"]
+
+
+def test_batch_not_recorded_is_sent_again(prof: FakeProf) -> None:
+    prof.post_failures = ["before_write"]
+    with _client(prof) as api:
+        api.record_run("c-007", {"created": 1}, llm_calls=[_call()])
+    assert len(prof.tables["logs"]) == 2  # renvoyé une fois, enregistré une fois
 
 
 def test_more_than_500_logs_are_split_into_batches(prof: FakeProf) -> None:
