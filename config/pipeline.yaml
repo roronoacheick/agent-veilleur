@@ -104,7 +104,7 @@ llm:
 
 # Règle 3 : exécution autonome (commande `veilleur schedule`).
 scheduler:
-  interval_minutes: 30
+  interval_minutes: 10
   jitter_seconds: 60             # évite de frapper toutes les sources à heure fixe
   run_on_start: true
   misfire_grace_seconds: 300     # un run manqué (machine en veille) est rattrapé une fois
