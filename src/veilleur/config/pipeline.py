@@ -109,6 +109,8 @@ class SchedulerConfig(_Cfg):
     jitter_seconds: int = Field(default=60, ge=0, le=3600)
     run_on_start: bool = True
     misfire_grace_seconds: int = Field(default=300, ge=1)
+    watch_seconds: int = Field(default=120, ge=0, le=3600)
+    watch_margin_seconds: int = Field(default=120, ge=0, le=3600)
 
 
 class StateConfig(_Cfg):

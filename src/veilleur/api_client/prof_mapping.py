@@ -342,3 +342,16 @@ def write_log(
         "statut": "succes",
         "extra": {"agent": AGENT},
     }
+
+
+def cursor_log(run_id: str, cursor: dict[str, Any], reason: str) -> dict[str, Any]:
+    """Curseur des nouveautés, gardé dans l'app de l'équipe pour survivre au redéploiement."""
+    return {
+        "horodatage": datetime.now(UTC).isoformat(),
+        "cycle": run_id or None,
+        "action": "curseur",
+        "raison": reason[:3000],
+        "resultat": f"since={cursor.get('depuis')}",
+        "statut": "succes",
+        "extra": {"agent": AGENT, "curseur": cursor},
+    }
