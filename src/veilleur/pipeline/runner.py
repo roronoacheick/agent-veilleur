@@ -247,8 +247,9 @@ class Pipeline:
         """Résumé du cycle dans les logs de l'équipe (pas en essai à blanc)."""
         if report.dry_run:
             return
+        calls = report.llm.call_log if report.llm else []
         try:
-            self._api.record_run(report.run_id, report.summary(), failed=failed)
+            self._api.record_run(report.run_id, report.summary(), failed=failed, llm_calls=calls)
         except ApiError as exc:
             log.warning("résumé du cycle non envoyé : %s", exc)
 
@@ -400,6 +401,22 @@ class Pipeline:
 
         items = {id(s): self._llm_item(s, cfg.max_excerpt_chars) for s in selected}
         results, from_cache = self._llm.assess(list(items.values()), now, report.llm)
+        for call in report.llm.call_log:
+            self._journal.emit(
+                "llm_call",
+                run_id=report.run_id,
+                action=call.action,
+                model=call.model,
+                status=call.status,
+                items=call.items,
+                attempt=call.attempt,
+                input_tokens=call.usage.input_tokens,
+                cache_read_tokens=call.usage.cache_read_tokens,
+                cache_write_tokens=call.usage.cache_write_tokens,
+                output_tokens=call.usage.output_tokens,
+                duration_ms=call.duration_ms,
+                error=call.error,
+            )
         self._journal.emit("llm_usage", run_id=report.run_id, **(llm_summary(report.llm) or {}))
 
         validated: list[ScoredCandidate] = []

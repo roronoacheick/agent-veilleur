@@ -9,6 +9,7 @@ Deux niveaux de validation :
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -155,12 +156,41 @@ class Usage:
 
 
 @dataclass(slots=True)
+class Attempt:
+    """Une requête envoyée au fournisseur, avec les tokens qu'il a déclarés (0 s'il l'a refusée).
+
+    Un échec peut être facturé (JSON invalide, réponse tronquée) : il est compté quand même.
+    """
+
+    usage: Usage
+    status: str = "succes"  # succes | echec
+    error: str | None = None
+
+
+@dataclass(slots=True)
 class ProviderResponse:
     output: BatchOutput | None
     usage: Usage
     stop_reason: str = "end_turn"
     model: str = ""
     raw_text: str = ""
+    # Toutes les requêtes du lot, nouvelles tentatives comprises ; la dernière a réussi.
+    attempts: list[Attempt] = field(default_factory=list)
+
+
+@dataclass(slots=True)
+class LlmCall:
+    """Une ligne de la table ``logs`` : un appel au LLM, compté au token près."""
+
+    at: datetime
+    action: str
+    model: str
+    usage: Usage
+    status: str
+    items: int
+    attempt: int = 1
+    error: str | None = None
+    duration_ms: int = 0
 
 
 @dataclass(slots=True)
@@ -182,6 +212,7 @@ class LlmStats:
     usage: Usage = field(default_factory=Usage)
     cost_usd: float = 0.0
     naive_input_tokens: int = 0  # estimation si chaque article brut était envoyé seul
+    call_log: list[LlmCall] = field(default_factory=list)  # un élément par requête facturée
 
     @property
     def tokens_saved(self) -> int:

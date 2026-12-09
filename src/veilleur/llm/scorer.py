@@ -7,8 +7,9 @@ Ordre de sobriété : (1) cache — un article déjà évalué n'est jamais renv
 
 from __future__ import annotations
 
+import time
 from dataclasses import replace
-from datetime import datetime
+from datetime import UTC, datetime
 
 from pydantic import ValidationError
 
@@ -16,7 +17,15 @@ from veilleur.config.pipeline import LlmConfig
 from veilleur.llm.cache import AssessmentCache
 from veilleur.llm.prompts import SystemPrompt, estimate_tokens, load_system_prompt, render_batch
 from veilleur.llm.providers import LlmError, LlmProvider
-from veilleur.llm.schemas import Assessment, LlmItem, LlmStats, Usage
+from veilleur.llm.schemas import (
+    Assessment,
+    Attempt,
+    LlmCall,
+    LlmItem,
+    LlmStats,
+    ProviderResponse,
+    Usage,
+)
 
 _EST_OUTPUT_PER_ITEM = 150  # tokens de sortie estimés par article (réflexion comprise)
 
@@ -76,15 +85,12 @@ class LlmScorer:
                 stats.items_fallback += len(pending) - start
                 break
 
-            try:
-                response = self.provider.assess(self.system, user, batch)
-            except LlmError as exc:
-                stats.failures.append(str(exc))
+            response = self.call_llm(user, batch, stats)
+            if response is None:
                 stats.items_fallback += len(batch)
                 continue
             stats.calls += 1
             stats.items_sent += len(batch)
-            self._account(stats, response.usage)
 
             by_id = {a.id: a for a in (response.output.assessments if response.output else [])}
             for item in batch:
@@ -100,6 +106,45 @@ class LlmScorer:
                 results[item.cache_key] = assessment
                 self.cache.put(item.cache_key, assessment, now)
         return results, from_cache
+
+    def call_llm(
+        self, user: str, batch: list[LlmItem], stats: LlmStats, action: str = "appel_llm"
+    ) -> ProviderResponse | None:
+        """Seul point d'appel au LLM : c'est ici que tout est compté.
+
+        Chaque requête envoyée au fournisseur (réussie, échouée ou réessayée) devient une
+        ligne de ``stats.call_log``, avec les tokens que le fournisseur a déclarés. Les
+        échecs facturés entrent dans le coût et le budget du run. Renvoie ``None`` en cas
+        d'échec : le lot passe alors en repli heuristique.
+        """
+        started = time.monotonic()
+        response: ProviderResponse | None = None
+        try:
+            response = self.provider.assess(self.system, user, batch)
+            attempts = response.attempts or [Attempt(response.usage)]
+            model = response.model or self.provider.model
+        except LlmError as exc:
+            stats.failures.append(str(exc))
+            attempts = exc.attempts or [Attempt(Usage(), "echec", str(exc))]
+            model = self.provider.model
+        duration_ms = round((time.monotonic() - started) * 1000)
+        at = datetime.now(UTC)
+        for number, attempt in enumerate(attempts, start=1):
+            self._account(stats, attempt.usage)
+            stats.call_log.append(
+                LlmCall(
+                    at=at,
+                    action=action,
+                    model=model,
+                    usage=attempt.usage,
+                    status=attempt.status,
+                    items=len(batch),
+                    attempt=number,
+                    error=attempt.error,
+                    duration_ms=duration_ms if number == len(attempts) else 0,
+                )
+            )
+        return response
 
     def _account(self, stats: LlmStats, usage: Usage) -> None:
         stats.usage += usage
