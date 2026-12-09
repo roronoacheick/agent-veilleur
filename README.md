@@ -87,7 +87,7 @@ ne tient pas, et la CI l'exécute à chaque push.
 | Résultat | Opportunités sourcées et scorées. Le décès est signalé sensible, la rumeur devient une question | 4, 6, 1 |
 | Ajout du rugby par l'API | Une thématique et deux entités, sans une ligne de code (le foot et le basket sont déjà en base) | 2 |
 | Run suivant | Seuls les articles rugby partent au LLM : le foot et le basket déjà traités sont ignorés | 2, 8 |
-| Planificateur et journal | Un run toutes les 30 min, un seul à la fois. Chaque décision est en JSON | 3, 7 |
+| Planificateur et journal | Un run toutes les 5 à 30 min selon les échéances, un seul à la fois. Chaque décision est en JSON | 3, 7 |
 
 **2. La vraie vie, en direct.** Lancer `docker compose up --build` et ouvrir
 <http://localhost:8000> :
@@ -243,8 +243,10 @@ Jinja2, Tailwind, HTMX, Chart.js et SSE. Elle se met à jour en direct pendant l
 
 ## Autonomie et traçabilité
 
-- **Exécution autonome** (`veilleur schedule`) : APScheduler lance un run à intervalle régulier
-  (réglable dans `config/pipeline.yaml`). Il n'y a jamais deux runs en même temps, les runs manqués
+- **Exécution autonome** (`veilleur schedule`) : APScheduler lance les runs sans humain. Après
+  chaque run, une règle fixe (jamais le LLM) choisit l'intervalle suivant : 5 min si un événement
+  suivi a lieu aujourd'hui ou demain, 10 min sinon, 30 min la nuit (1 h à 7 h, heure de Paris)
+  sans échéance proche. Tout est réglable dans `config/pipeline.yaml`. Il n'y a jamais deux runs en même temps, les runs manqués
   sont regroupés en un seul, et un run en échec est journalisé sans arrêter l'agent.
 - **Réaction aux nouveautés** (mode `prof`) : toutes les 2 minutes, l'agent lit seulement ce qui a
   changé dans le référentiel (`since`). Le curseur est l'heure du début de la lecture, relue avec

@@ -111,6 +111,10 @@ class SchedulerConfig(_Cfg):
     misfire_grace_seconds: int = Field(default=300, ge=1)
     watch_seconds: int = Field(default=120, ge=0, le=3600)
     watch_margin_seconds: int = Field(default=120, ge=0, le=3600)
+    soon_interval_minutes: int = Field(default=5, ge=1, le=1440)
+    night_interval_minutes: int = Field(default=30, ge=1, le=1440)
+    night_start_hour: int = Field(default=1, ge=0, le=23)
+    night_end_hour: int = Field(default=7, ge=0, le=24)
 
 
 class StateConfig(_Cfg):

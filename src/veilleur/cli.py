@@ -6,7 +6,7 @@ import argparse
 import signal
 import sys
 from collections.abc import Sequence
-from datetime import timedelta
+from datetime import date, timedelta
 from typing import Any
 
 from veilleur import __version__
@@ -150,8 +150,16 @@ def cmd_schedule(settings: Settings) -> int:
         if isinstance(agent.api, ProfApiClient)
         else None
     )
+
+    def event_dates() -> list[date]:
+        return [o.event_date for o in agent.api.list_opportunities(limit=200) if o.event_date]
+
     scheduler = build_scheduler(
-        agent.pipeline, config.scheduler, lock=agent.run_lock, watcher=watcher
+        agent.pipeline,
+        config.scheduler,
+        lock=agent.run_lock,
+        watcher=watcher,
+        event_dates=event_dates,
     )
 
     def stop(signum: int, _frame: Any) -> None:
@@ -159,7 +167,8 @@ def cmd_schedule(settings: Settings) -> int:
 
     signal.signal(signal.SIGTERM, stop)
     print(
-        f"Agent veilleur autonome : un run toutes les {config.scheduler.interval_minutes} min"
+        f"Agent veilleur autonome : un run toutes les {config.scheduler.soon_interval_minutes} "
+        f"à {config.scheduler.night_interval_minutes} min selon les échéances"
         + (
             f", nouveautés lues toutes les {config.scheduler.watch_seconds} s"
             if watcher and config.scheduler.watch_seconds

@@ -7,14 +7,15 @@
 - un run qui échoue est journalisé, le planificateur continue ;
 - au démarrage, les runs interrompus par un crash sont d'abord terminés ;
 - entre deux créneaux, un guetteur lit les nouveautés du référentiel (``since``) et
-  avance le prochain run à tout de suite s'il en trouve.
+  avance le prochain run à tout de suite s'il en trouve ;
+- après chaque run, une règle fixe choisit l'intervalle suivant (échéances, jour ou nuit).
 """
 
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
-from datetime import UTC, datetime
+from collections.abc import Callable, Iterable
+from datetime import UTC, date, datetime
 from typing import Any
 
 from apscheduler.schedulers.base import BaseScheduler
@@ -24,6 +25,7 @@ from apscheduler.triggers.interval import IntervalTrigger
 from veilleur.config.pipeline import SchedulerConfig
 from veilleur.pipeline import Pipeline, RunReport
 from veilleur.runtime.lock import RunLock
+from veilleur.runtime.rhythm import next_pace
 from veilleur.runtime.watcher import ChangeWatcher
 
 log = logging.getLogger(__name__)
@@ -85,6 +87,31 @@ def _run(pipeline: Pipeline) -> RunReport | None:
     return report
 
 
+def paced_job(
+    scheduler: BaseScheduler,
+    pipeline: Pipeline,
+    lock: RunLock | None,
+    watcher: ChangeWatcher | None,
+    event_dates: Callable[[], Iterable[date]],
+    config: SchedulerConfig,
+    now: Callable[[], datetime],
+) -> RunReport | None:
+    """Un run, puis l'intervalle suivant choisi par la règle de rythme."""
+    report = run_job(pipeline, lock, watcher)
+    try:
+        dates = list(event_dates())
+    except Exception as exc:
+        log.warning("échéances illisibles, rythme par défaut : %r", exc)
+        dates = []
+    pace = next_pace(now(), dates, config)
+    scheduler.reschedule_job(
+        JOB_ID,
+        trigger=IntervalTrigger(minutes=pace.minutes, jitter=config.jitter_seconds or None),
+    )
+    log.info("rythme", extra={"fields": {"minutes": pace.minutes, "raison": pace.reason}})
+    return report
+
+
 def watch_job(
     scheduler: BaseScheduler, watcher: ChangeWatcher, now: Callable[[], datetime]
 ) -> None:
@@ -114,15 +141,21 @@ def build_scheduler(
     *,
     lock: RunLock | None = None,
     watcher: ChangeWatcher | None = None,
+    event_dates: Callable[[], Iterable[date]] | None = None,
     scheduler: BaseScheduler | None = None,
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> BaseScheduler:
     scheduler = scheduler or BlockingScheduler(timezone=UTC)
     first_run: dict[str, Any] = {"next_run_time": now()} if config.run_on_start else {}
+    job: Callable[..., RunReport | None] = run_job
+    args: list[Any] = [pipeline, lock, watcher]
+    if event_dates is not None:
+        job = paced_job
+        args = [scheduler, pipeline, lock, watcher, event_dates, config, now]
     scheduler.add_job(
-        run_job,
+        job,
         IntervalTrigger(minutes=config.interval_minutes, jitter=config.jitter_seconds or None),
-        args=[pipeline, lock, watcher],
+        args=args,
         id=JOB_ID,
         name="run de veille",
         max_instances=1,

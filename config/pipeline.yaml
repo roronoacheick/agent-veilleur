@@ -110,6 +110,10 @@ scheduler:
   misfire_grace_seconds: 300     # un run manqué (machine en veille) est rattrapé une fois
   watch_seconds: 120             # nouveautés du référentiel lues avec since (0 = désactivé)
   watch_margin_seconds: 120      # marge de relecture : une écriture tardive n'est pas ratée
+  soon_interval_minutes: 5       # un événement suivi aujourd'hui ou demain : cycles rapprochés
+  night_interval_minutes: 30     # la nuit sans échéance proche : cycles espacés
+  night_start_hour: 1            # nuit = 1 h → 7 h, heure de Paris
+  night_end_hour: 7
 
 # Règle 9 : point de reprise SQLite (data/state.sqlite3).
 state:
