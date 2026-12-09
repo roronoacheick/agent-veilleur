@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -46,11 +46,13 @@ from veilleur.domain.models import (
     ThemeCreate,
     ThemeUpdate,
 )
+from veilleur.llm.schemas import LlmCall
 
 log = logging.getLogger(__name__)
 
 _RETRYABLE = {500, 502, 503, 504}
 PAGE_SIZE = 200
+LOG_BATCH = 500  # la table logs accepte un tableau de 500 entrées au plus
 WATCHED = ("thematiques", "entites", "sources")
 CURSOR_ACTION = "curseur"
 READ_ONLY = (
@@ -166,6 +168,16 @@ class _Api:
         if not isinstance(body, dict) or "id" not in body:
             raise ApiResponseError(f"accusé d'écriture invalide sur {path}")
         return body
+
+    def post_batch(self, path: str, payload: list[dict[str, Any]]) -> list[int]:
+        """Envoi d'un tableau (lot) : réponse ``{"crees": n, "ids": [...]}``.
+
+        Réessayé après un échec, comme un log seul : un doublon vaut mieux qu'une trace perdue.
+        """
+        body = self.check(self.request("POST", path, json=payload, retry_unsafe=True))
+        if not isinstance(body, dict) or not isinstance(body.get("ids"), list):
+            raise ApiResponseError(f"accusé d'écriture par lot invalide sur {path}")
+        return [int(i) for i in body["ids"]]
 
     def all(self, path: str, *, limit: int | None = None, **params: Any) -> list[dict[str, Any]]:
         items: list[dict[str, Any]] = []
@@ -377,8 +389,28 @@ class ProfApiClient:
             )
         return result
 
-    def record_run(self, run_id: str, summary: dict[str, Any], failed: str | None = None) -> None:
-        self._log(m.run_log(run_id, summary, failed=failed))
+    def record_run(
+        self,
+        run_id: str,
+        summary: dict[str, Any],
+        failed: str | None = None,
+        llm_calls: Sequence[LlmCall] = (),
+    ) -> None:
+        """Fin de cycle : chaque appel au LLM et le résumé, regroupés en lots de 500."""
+        entries = [m.llm_call_log(run_id, call) for call in llm_calls]
+        entries.append(m.run_log(run_id, summary, failed=failed))
+        for start in range(0, len(entries), LOG_BATCH):
+            self._log_batch(entries[start : start + LOG_BATCH])
+
+    def _log_batch(self, entries: list[dict[str, Any]]) -> None:
+        """Un seul POST pour tout le lot : si une entrée est invalide, rien n'est enregistré."""
+        if len(entries) == 1:
+            self._log(entries[0])
+            return
+        try:
+            self._eq.post_batch("/logs", entries)
+        except (ApiRequestError, ApiUnavailableError, ApiResponseError) as exc:
+            log.warning("lot de %d logs non envoyé à l'app de l'équipe : %s", len(entries), exc)
 
     # ─── Administration : refusée, le référentiel appartient au prof ─
 

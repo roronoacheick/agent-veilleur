@@ -10,7 +10,7 @@ from veilleur.llm.providers import (
     LlmProvider,
     build_provider,
 )
-from veilleur.llm.schemas import Assessment, AssessmentOut, LlmItem, LlmStats, Usage
+from veilleur.llm.schemas import Assessment, AssessmentOut, LlmCall, LlmItem, LlmStats, Usage
 from veilleur.llm.scorer import LlmScorer
 
 __all__ = [
@@ -20,6 +20,7 @@ __all__ = [
     "AssessmentOut",
     "FakeProvider",
     "GroqProvider",
+    "LlmCall",
     "LlmError",
     "LlmItem",
     "LlmProvider",

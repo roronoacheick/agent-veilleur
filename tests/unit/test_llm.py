@@ -408,6 +408,67 @@ def test_groq_needs_a_key() -> None:
         GroqProvider("openai/gpt-oss-20b", max_tokens=4000, api_key=None)
 
 
+# ─── Effective Finance : chaque appel compté au token près ───
+
+
+def groq_scorer(*responses: httpx.Response) -> LlmScorer:
+    provider, _, _ = groq_with(*responses)
+    return LlmScorer(provider, CFG, AssessmentCache(":memory:"))
+
+
+def test_every_call_is_logged_with_the_provider_figures() -> None:
+    llm = groq_scorer(groq_ok())
+    stats = llm.new_stats()
+    llm.assess([item(1)], NOW, stats)
+    [call] = stats.call_log
+    assert call.status == "succes"
+    assert call.model == "openai/gpt-oss-20b"
+    assert call.items == 1
+    # Chiffres déclarés par Groq (1500 lus dont 1100 en cache, 300 écrits), pas une estimation.
+    assert (call.usage.input_tokens, call.usage.cache_read_tokens) == (400, 1100)
+    assert call.usage.output_tokens == 300
+
+
+def test_billed_failure_is_counted_in_tokens_and_cost() -> None:
+    # Groq a facturé la réponse, mais elle est inutilisable : ses tokens ne sont pas perdus.
+    llm = groq_scorer(groq_ok(content='{"assessments": [{"id": "a1"}]}'))
+    stats = llm.new_stats()
+    results, _ = llm.assess([item(1)], NOW, stats)
+    assert results == {}
+    [call] = stats.call_log
+    assert call.status == "echec"
+    assert "schéma" in (call.error or "")
+    assert call.usage.output_tokens == 300
+    assert stats.usage.total == 1800  # entre dans le budget du run
+    assert stats.calls == 0  # aucun lot réussi
+
+
+def test_retries_are_logged_as_separate_attempts() -> None:
+    limited = httpx.Response(429, headers={"retry-after": "1"})
+    llm = groq_scorer(limited, groq_ok())
+    stats = llm.new_stats()
+    llm.assess([item(1)], NOW, stats)
+    first, second = stats.call_log
+    assert (first.status, first.attempt, first.usage.total) == ("echec", 1, 0)
+    assert "429" in (first.error or "")
+    assert (second.status, second.attempt) == ("succes", 2)
+    assert stats.usage.total == second.usage.total
+
+
+def test_transport_failure_is_logged() -> None:
+    def down(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("réseau coupé", request=request)
+
+    client = httpx.Client(base_url=GroqProvider.BASE_URL, transport=httpx.MockTransport(down))
+    provider = GroqProvider("openai/gpt-oss-20b", max_tokens=4000, api_key=None, client=client)
+    llm = LlmScorer(provider, CFG, AssessmentCache(":memory:"))
+    stats = llm.new_stats()
+    llm.assess([item(1)], NOW, stats)
+    [call] = stats.call_log
+    assert call.status == "echec"
+    assert "ConnectError" in (call.error or "")
+
+
 # ─── Questions utiles seulement (prompt v2) ───────────────────────
 
 

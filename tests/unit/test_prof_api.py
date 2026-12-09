@@ -22,6 +22,7 @@ from veilleur.domain.models import (
     ScoreBreakdown,
     SourceRef,
 )
+from veilleur.llm.schemas import LlmCall, Usage
 
 NOW = datetime(2026, 12, 8, 15, 0, tzinfo=UTC)
 REQUIRED = {
@@ -89,6 +90,13 @@ class FakeProf:
         if failure == "503":
             return httpx.Response(503, json={"erreur": {}})
         body = json.loads(request.content)
+        if isinstance(body, list):  # lot (500 au plus) : tout ou rien, comme l'API du prof
+            if len(body) > 500:
+                return httpx.Response(422, json={"erreur": {"code": "validation"}})
+            start = len(table) + 1
+            table.extend({**row, "id": start + i} for i, row in enumerate(body))
+            ids = list(range(start, start + len(body)))
+            return httpx.Response(201, json={"crees": len(body), "ids": ids})
         if _name(request) == "opportunites":
             missing = REQUIRED - body.keys()
             if missing or not 0 <= body["score"] <= 10:
@@ -372,6 +380,46 @@ def test_run_summary_goes_to_team_logs(prof: FakeProf) -> None:
     assert entry["tokens_sortie"] == 300
     assert "quarantaine" in entry["doutes"]
     assert "reportés" in entry["doutes"]
+
+
+def _call(status: str = "succes", **overrides: Any) -> LlmCall:
+    data: dict[str, Any] = {
+        "at": NOW,
+        "action": "appel_llm",
+        "model": "openai/gpt-oss-20b",
+        "usage": Usage(input_tokens=400, cache_read_tokens=1100, output_tokens=300),
+        "status": status,
+        "items": 8,
+    }
+    data.update(overrides)
+    return LlmCall(**data)
+
+
+def test_each_llm_call_is_declared_in_one_batch_at_end_of_cycle(prof: FakeProf) -> None:
+    calls = [_call(), _call("echec", attempt=2, error="JSON non conforme")]
+    with _client(prof) as api:
+        api.record_run("c-003", {"created": 1}, llm_calls=calls)
+    posts = [r for r in prof.requests if r.method == "POST" and _name(r) == "logs"]
+    assert len(posts) == 1  # un seul envoi pour tout le cycle
+    first, failed, summary = prof.tables["logs"]
+    assert first["action"] == "appel_llm"
+    assert first["cycle"] == "c-003"
+    assert first["modele"] == "openai/gpt-oss-20b"
+    assert first["tokens_entree"] == 1500  # 400 + 1100 lus en cache, comme déclaré par Groq
+    assert first["tokens_sortie"] == 300
+    assert first["extra"]["tokens"]["cache_read"] == 1100
+    assert failed["statut"] == "echec"
+    assert failed["doutes"] == "JSON non conforme"
+    assert "tentative 2" in failed["raison"]
+    assert summary["action"] == "resume"
+
+
+def test_more_than_500_logs_are_split_into_batches(prof: FakeProf) -> None:
+    with _client(prof) as api:
+        api.record_run("c-004", {}, llm_calls=[_call() for _ in range(600)])
+    posts = [r for r in prof.requests if r.method == "POST" and _name(r) == "logs"]
+    assert [len(json.loads(p.content)) for p in posts] == [500, 101]
+    assert len(prof.tables["logs"]) == 601
 
 
 # ─── Relecture (dashboard) ────────────────────────────────────────

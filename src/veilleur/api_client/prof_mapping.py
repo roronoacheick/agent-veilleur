@@ -30,6 +30,7 @@ from veilleur.domain.models import (
     SourceRef,
     Theme,
 )
+from veilleur.llm.schemas import LlmCall
 
 PARIS = ZoneInfo("Europe/Paris")
 AGENT = f"AgentVeilleur/{__version__}"
@@ -322,10 +323,48 @@ def run_log(run_id: str, summary: dict[str, Any], *, failed: str | None = None) 
         "statut": "echec" if failed else "succes",
         "resume": phrase[:2000],
         "doutes": "; ".join(doubts) or None,
-        "tokens_entree": (tokens.get("input") or 0) + (tokens.get("cache_read") or 0) or None,
+        "tokens_entree": (
+            (tokens.get("input") or 0)
+            + (tokens.get("cache_read") or 0)
+            + (tokens.get("cache_write") or 0)
+        )
+        or None,
         "tokens_sortie": tokens.get("output") or None,
         "modele": llm.get("model") or None,
         "extra": {"agent": AGENT, "bilan": summary},
+    }
+
+
+def llm_call_log(run_id: str, call: LlmCall) -> dict[str, Any]:
+    """Un appel au LLM, avec les tokens déclarés par le fournisseur (pas une estimation).
+
+    ``tokens_entree`` est tout ce que le modèle a lu : entrée normale + lue en cache + écrite
+    en cache (le détail est dans ``extra.tokens``, car le cache est facturé moins cher).
+    """
+    u = call.usage
+    retry = f", tentative {call.attempt}" if call.attempt > 1 else ""
+    return {
+        "horodatage": call.at.isoformat(),
+        "cycle": run_id or None,
+        "action": call.action,
+        "raison": f"Évaluation d'un lot de {call.items} candidat(s) par le LLM{retry}.",
+        "resultat": f"{call.items} candidat(s) évalué(s)" if call.status == "succes" else None,
+        "doutes": call.error[:3000] if call.error else None,
+        "tokens_entree": u.input_tokens + u.cache_read_tokens + u.cache_write_tokens,
+        "tokens_sortie": u.output_tokens,
+        "modele": call.model[:100] or None,
+        "statut": call.status,
+        "extra": {
+            "agent": AGENT,
+            "tokens": {
+                "input": u.input_tokens,
+                "cache_read": u.cache_read_tokens,
+                "cache_write": u.cache_write_tokens,
+                "output": u.output_tokens,
+            },
+            "tentative": call.attempt,
+            "duree_ms": call.duration_ms,
+        },
     }
 
 
