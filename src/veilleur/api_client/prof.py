@@ -11,6 +11,10 @@ Règles de l'API respectées ici : une seule identité honnête (``User-Agent``)
 L'API du prof n'a pas de clé d'idempotence : on range la nôtre dans ``extra`` et on
 relit les entrées existantes (supprimées comprises) avant la première écriture. Une
 opportunité déjà connue n'est jamais envoyée deux fois, même après une coupure.
+
+Une création qui échoue (délai dépassé, erreur 5xx) a pu être enregistrée malgré tout :
+elle n'est jamais renvoyée à l'aveugle. On relit d'abord la base et on ne réessaie que si
+la clé d'idempotence n'y est pas.
 """
 
 from __future__ import annotations
@@ -81,6 +85,13 @@ class _Api:
         self._clock = clock
         self._last = -1e9
 
+    @property
+    def max_retries(self) -> int:
+        return self._max_retries
+
+    def backoff(self, attempt: int) -> None:
+        self._sleep(0.5 * 2**attempt)
+
     def close(self) -> None:
         if self._owns:
             self._client.close()
@@ -91,15 +102,20 @@ class _Api:
             self._sleep(wait)
         self._last = self._clock()
 
-    def request(self, method: str, path: str, **kwargs: Any) -> httpx.Response:
+    def request(
+        self, method: str, path: str, *, retry_unsafe: bool = True, **kwargs: Any
+    ) -> httpx.Response:
+        """``retry_unsafe=False`` : seul un 429 est réessayé (la requête n'a pas été traitée)."""
         error = ""
         for attempt in range(self._max_retries + 1):
             self._pace()
             try:
                 response = self._client.request(method, path, headers=self._headers, **kwargs)
             except httpx.TransportError as exc:
+                if not retry_unsafe:
+                    raise ApiUnavailableError(f"{method} {path} en échec : {exc!r}") from exc
                 error = repr(exc)
-                self._sleep(0.5 * 2**attempt)
+                self.backoff(attempt)
                 continue
             if response.status_code == 429:
                 error = "429 : trop de requêtes"
@@ -108,7 +124,9 @@ class _Api:
                 continue
             if response.status_code in _RETRYABLE:
                 error = f"HTTP {response.status_code}"
-                self._sleep(0.5 * 2**attempt)
+                if not retry_unsafe:
+                    break
+                self.backoff(attempt)
                 continue
             return response
         raise ApiUnavailableError(f"{method} {path} en échec : {error}")
@@ -139,7 +157,7 @@ class _Api:
         return self.check(self.request("GET", path, params=clean))
 
     def post(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:
-        body = self.check(self.request("POST", path, json=payload))
+        body = self.check(self.request("POST", path, json=payload, retry_unsafe=False))
         if not isinstance(body, dict) or "id" not in body:
             raise ApiResponseError(f"accusé d'écriture invalide sur {path}")
         return body
@@ -273,8 +291,22 @@ class ProfApiClient:
         known = self._known_keys(path)
         if key in known:
             return WriteResult(id=known[key], status="duplicate")
-        body = self._eq.post(path, payload)
-        known[key] = int(body["id"])
+        for attempt in range(self._eq.max_retries + 1):
+            try:
+                body = self._eq.post(path, payload)
+                break
+            except ApiUnavailableError as exc:
+                if attempt == self._eq.max_retries:
+                    raise
+                log.warning(
+                    "écriture incertaine sur %s, relecture avant nouvel essai : %s", path, exc
+                )
+                self._eq.backoff(attempt)
+                self._known.pop(path, None)
+                written = self._known_keys(path).get(key)
+                if written is not None:
+                    return WriteResult(id=written, status="created")
+        self._known_keys(path)[key] = int(body["id"])
         return WriteResult(id=int(body["id"]), status="created")
 
     def _log(self, payload: dict[str, Any]) -> None:

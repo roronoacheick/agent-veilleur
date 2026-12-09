@@ -300,7 +300,8 @@ change pas : seule la frontière est traduite
   actualité sans date.
 - **Idempotence** : l'API n'a pas de clé dédiée ; la nôtre est rangée dans
   `extra.cle_idempotence` et les entrées existantes (supprimées comprises) sont relues avant
-  la première écriture.
+  la première écriture. Une création qui échoue (délai dépassé, erreur 5xx) n'est jamais
+  renvoyée à l'aveugle : la base est relue d'abord, car l'école a pu l'enregistrer.
 - **Logs** : une ligne par écriture (`ecriture`, `question`) et un `resume` par cycle.
 - Le référentiel est en **lecture seule** : le dashboard refuse de le modifier.
 - Le serveur refuse les clients anonymes : l'agent s'annonce toujours `AgentVeilleur/<version>`.
