@@ -32,3 +32,6 @@ logs/
 .vscode/
 .idea/
 .DS_Store
+
+# Sauvegardes de données (ne pas committer : données de prod)
+backups/
