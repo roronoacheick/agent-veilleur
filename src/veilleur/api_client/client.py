@@ -10,7 +10,7 @@
 from __future__ import annotations
 
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Literal, TypeVar
@@ -37,6 +37,7 @@ from veilleur.domain.models import (
     ThemeCreate,
     ThemeUpdate,
 )
+from veilleur.llm.schemas import LlmCall
 
 T = TypeVar("T")
 
@@ -198,7 +199,13 @@ class ApiClient:
     def set_cycle(self, run_id: str) -> None:
         """Sans effet : notre imitation n'a pas de logs côté base."""
 
-    def record_run(self, run_id: str, summary: dict[str, Any], failed: str | None = None) -> None:
+    def record_run(
+        self,
+        run_id: str,
+        summary: dict[str, Any],
+        failed: str | None = None,
+        llm_calls: Sequence[LlmCall] = (),
+    ) -> None:
         """Sans effet : le journal local (JSONL) reste la trace de référence."""
 
     # ─── Administration (actions humaines depuis le dashboard) ────

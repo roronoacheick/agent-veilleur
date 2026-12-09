@@ -21,11 +21,25 @@ import httpx
 from pydantic import ValidationError
 
 from veilleur.llm.prompts import SystemPrompt, estimate_tokens
-from veilleur.llm.schemas import AssessmentOut, BatchOutput, LlmItem, ProviderResponse, Usage
+from veilleur.llm.schemas import (
+    AssessmentOut,
+    Attempt,
+    BatchOutput,
+    LlmItem,
+    ProviderResponse,
+    Usage,
+)
 
 
 class LlmError(Exception):
-    """Échec d'appel au LLM : le lot passe en repli heuristique."""
+    """Échec d'appel au LLM : le lot passe en repli heuristique.
+
+    ``attempts`` garde les requêtes envoyées : un échec peut avoir été facturé.
+    """
+
+    def __init__(self, message: str, attempts: list[Attempt] | None = None) -> None:
+        super().__init__(message)
+        self.attempts = attempts or []
 
 
 class LlmProvider(ABC):
@@ -71,7 +85,8 @@ class AnthropicProvider(LlmProvider):
                 messages=[{"role": "user", "content": user}],
             )
         except self._errors as exc:
-            raise LlmError(f"{type(exc).__name__} : {exc}") from exc
+            message = f"{type(exc).__name__} : {exc}"
+            raise LlmError(message, [Attempt(Usage(), "echec", message)]) from exc
 
         u = response.usage
         usage = Usage(
@@ -80,15 +95,18 @@ class AnthropicProvider(LlmProvider):
             cache_read_tokens=u.cache_read_input_tokens or 0,
             cache_write_tokens=u.cache_creation_input_tokens or 0,
         )
-        if response.stop_reason == "refusal":
-            raise LlmError("le modèle a refusé de traiter ce lot (stop_reason=refusal)")
-        if response.stop_reason == "max_tokens":
-            raise LlmError("réponse tronquée (max_tokens atteint) : réduire batch_size")
+        failure = {
+            "refusal": "le modèle a refusé de traiter ce lot (stop_reason=refusal)",
+            "max_tokens": "réponse tronquée (max_tokens atteint) : réduire batch_size",
+        }.get(str(response.stop_reason))
+        if failure:  # réponse facturée mais inutilisable : ses tokens comptent quand même
+            raise LlmError(failure, [Attempt(usage, "echec", failure)])
         return ProviderResponse(
             output=response.parsed_output,
             usage=usage,
             stop_reason=str(response.stop_reason),
             model=response.model,
+            attempts=[Attempt(usage)],
         )
 
 
@@ -188,13 +206,18 @@ class GroqProvider(LlmProvider):
             self._sleep(wait + 0.5)
             self._tokens_left = None
 
-    def _post(self, payload: dict[str, Any], needed: int) -> httpx.Response:
+    def _post(
+        self, payload: dict[str, Any], needed: int, attempts: list[Attempt]
+    ) -> httpx.Response:
+        """Envoie le lot ; chaque 429 réessayé est ajouté à ``attempts`` (0 token facturé)."""
         self._pace(needed)
         for attempt in range(1, self.MAX_ATTEMPTS + 1):
             try:
                 response = self._client.post("/chat/completions", json=payload)
             except httpx.HTTPError as exc:
-                raise LlmError(f"{type(exc).__name__} : {exc}") from exc
+                message = f"{type(exc).__name__} : {exc}"
+                attempts.append(Attempt(Usage(), "echec", message))
+                raise LlmError(message, attempts) from exc
             self._remember_limits(response)
             if response.status_code != 429 or attempt == self.MAX_ATTEMPTS:
                 return response
@@ -202,6 +225,7 @@ class GroqProvider(LlmProvider):
             wait = self._duration_s(response.headers.get("retry-after")) or self._tokens_reset_s
             if not 0 < wait <= self.MAX_WAIT_S:
                 return response
+            attempts.append(Attempt(Usage(), "echec", "limite de débit Groq (429), nouvel essai"))
             self._sleep(wait + 0.5)
         return response
 
@@ -221,18 +245,25 @@ class GroqProvider(LlmProvider):
             },
         }
         needed = estimate_tokens(system.text) + estimate_tokens(user) + 300 * len(items)
-        response = self._post(payload, needed)
+        attempts: list[Attempt] = []
+
+        def fail(message: str, usage: Usage | None = None) -> LlmError:
+            attempts.append(Attempt(usage or Usage(), "echec", message))
+            return LlmError(message, attempts)
+
+        response = self._post(payload, needed, attempts)
         if response.status_code == 429:
-            raise LlmError("limite de débit Groq atteinte (429) : le lot passe en repli")
+            raise fail("limite de débit Groq atteinte (429) : le lot passe en repli")
         if response.status_code >= 400:
-            raise LlmError(f"Groq HTTP {response.status_code} : {response.text[:200]}")
+            raise fail(f"Groq HTTP {response.status_code} : {response.text[:200]}")
         try:
             body = response.json()
             choice = body["choices"][0]
             u = body.get("usage") or {}
         except (ValueError, KeyError, IndexError) as exc:
-            raise LlmError(f"réponse Groq illisible : {exc}") from exc
+            raise fail(f"réponse Groq illisible : {exc}") from exc
 
+        # Chiffres déclarés par Groq, pas une estimation : c'est ce qui est facturé.
         prompt = int(u.get("prompt_tokens") or 0)
         cached = int((u.get("prompt_tokens_details") or {}).get("cached_tokens") or 0)
         usage = Usage(
@@ -242,20 +273,22 @@ class GroqProvider(LlmProvider):
         )
         finish = str(choice.get("finish_reason") or "")
         if finish == "length":
-            raise LlmError("réponse tronquée (max_tokens atteint) : réduire batch_size")
+            raise fail("réponse tronquée (max_tokens atteint) : réduire batch_size", usage)
         content = (choice.get("message") or {}).get("content") or ""
         try:
             output = BatchOutput.model_validate_json(content)
         except ValidationError as exc:
-            raise LlmError(
-                f"JSON Groq non conforme au schéma : {exc.error_count()} erreur(s)"
+            raise fail(
+                f"JSON Groq non conforme au schéma : {exc.error_count()} erreur(s)", usage
             ) from exc
+        attempts.append(Attempt(usage))
         return ProviderResponse(
             output=output,
             usage=usage,
             stop_reason=finish,
             model=str(body.get("model") or self.model),
             raw_text=content,
+            attempts=attempts,
         )
 
 
@@ -304,7 +337,9 @@ class FakeProvider(LlmProvider):
         )
         self._warm = True
         output = BatchOutput(assessments=[self._assess_fn(item) for item in items])
-        return ProviderResponse(output=output, usage=usage, model=self.model)
+        return ProviderResponse(
+            output=output, usage=usage, model=self.model, attempts=[Attempt(usage)]
+        )
 
 
 def build_provider(
