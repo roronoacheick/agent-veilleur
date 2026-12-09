@@ -284,6 +284,14 @@ def test_write_gives_up_after_max_retries(prof: FakeProf) -> None:
     assert prof.tables["opportunites"] == []
 
 
+def test_log_is_retried_rather_than_lost(prof: FakeProf) -> None:
+    with _client(prof) as api:
+        api.create_opportunity(_opportunity())
+        prof.post_failures = ["503"]
+        api.record_run("cycle-1", {"created": 1})
+    assert [row["action"] for row in prof.tables["logs"]] == ["ecriture", "resume"]
+
+
 def test_sensitive_single_source_is_flagged(prof: FakeProf) -> None:
     opp = _opportunity(
         title="Rumeur de transfert à l'OL",

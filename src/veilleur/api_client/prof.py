@@ -156,8 +156,10 @@ class _Api:
         clean = {k: v for k, v in params.items() if v is not None}
         return self.check(self.request("GET", path, params=clean))
 
-    def post(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:
-        body = self.check(self.request("POST", path, json=payload, retry_unsafe=False))
+    def post(
+        self, path: str, payload: dict[str, Any], *, retry_unsafe: bool = False
+    ) -> dict[str, Any]:
+        body = self.check(self.request("POST", path, json=payload, retry_unsafe=retry_unsafe))
         if not isinstance(body, dict) or "id" not in body:
             raise ApiResponseError(f"accusé d'écriture invalide sur {path}")
         return body
@@ -310,9 +312,13 @@ class ProfApiClient:
         return WriteResult(id=int(body["id"]), status="created")
 
     def _log(self, payload: dict[str, Any]) -> None:
-        """Un log perdu ne doit jamais faire échouer l'écriture qu'il décrit."""
+        """Un log perdu ne doit jamais faire échouer l'écriture qu'il décrit.
+
+        Contrairement aux opportunités, un log est renvoyé après un échec : un log en double
+        vaut mieux qu'une décision sans trace.
+        """
         try:
-            self._eq.post("/logs", payload)
+            self._eq.post("/logs", payload, retry_unsafe=True)
         except (ApiRequestError, ApiUnavailableError, ApiResponseError) as exc:
             log.warning("log non envoyé à l'app de l'équipe : %s", exc)
 
