@@ -277,6 +277,8 @@ Tout ce qui varie d'un environnement à l'autre passe par des variables d'enviro
 | `THESPORTSDB_API_KEY` | TheSportsDB (sans clé : clé de test publique) | aucune |
 | `VEILLEUR_DATA_DIR`, `VEILLEUR_CONFIG_DIR` | Dossiers d'état et de configuration | `data`, `config` |
 | `VEILLEUR_LOG_FORMAT` | `text` ou `json` | `text` (`json` dans Docker) |
+| `VEILLEUR_DASHBOARD_READONLY` | Dashboard sans aucune route d'écriture (démo publique sûre) | `false` |
+| `VEILLEUR_DASHBOARD_TOKEN` | Jeton exigé pour les écritures distantes du dashboard | aucun |
 
 | Fichier | Contenu |
 |---|---|
@@ -309,6 +311,15 @@ change pas : seule la frontière est traduite
 ```bash
 VEILLEUR_API_MODE=prof veilleur check          # lecture seule
 VEILLEUR_API_MODE=prof veilleur run --dry-run  # tout le tri, aucune écriture
+```
+
+## Sécurité
+
+Surface d'attaque, 8 familles d'attaques testées sur notre propre agent et corrigées,
+limites honnêtes : [`SECURITY.md`](SECURITY.md). Les attaques sont rejouables :
+
+```bash
+pytest tests/integration/test_security_attacks.py -v
 ```
 
 ## Structure du dépôt
