@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import logging
 import time
+import uuid
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
@@ -169,9 +170,9 @@ class _Api:
     def post_batch(self, path: str, payload: list[dict[str, Any]]) -> list[int]:
         """Envoi d'un tableau (lot) : réponse ``{"crees": n, "ids": [...]}``.
 
-        Réessayé après un échec, comme un log seul : un doublon vaut mieux qu'une trace perdue.
+        Jamais renvoyé à l'aveugle : l'appelant relit la base avant un nouvel essai.
         """
-        body = self.check(self.request("POST", path, json=payload, retry_unsafe=True))
+        body = self.check(self.request("POST", path, json=payload, retry_unsafe=False))
         if not isinstance(body, dict) or not isinstance(body.get("ids"), list):
             raise ApiResponseError(f"accusé d'écriture par lot invalide sur {path}")
         return [int(i) for i in body["ids"]]
@@ -324,15 +325,52 @@ class ProfApiClient:
         return WriteResult(id=int(body["id"]), status="created")
 
     def _log(self, payload: dict[str, Any]) -> None:
-        """Un log perdu ne doit jamais faire échouer l'écriture qu'il décrit.
+        self._send_logs([payload])
 
-        Contrairement aux opportunités, un log est renvoyé après un échec : un log en double
-        vaut mieux qu'une décision sans trace.
+    def _send_logs(self, entries: list[dict[str, Any]]) -> None:
+        """Envoie une entrée ou un lot de logs, sans jamais les enregistrer deux fois.
+
+        Un log perdu ne doit jamais faire échouer l'écriture qu'il décrit. Comme pour les
+        opportunités, un envoi qui échoue (délai dépassé, 5xx) a pu être enregistré quand
+        même : chaque envoi porte une clé (``extra.cle_envoi``), et on relit la table avant de
+        renvoyer. Sans cette relecture, un serveur lent double les logs, et donc les tokens
+        déclarés. Un lot est tout ou rien côté API : une seule clé suffit pour tout le lot.
         """
+        key = uuid.uuid4().hex
+        for entry in entries:
+            entry["extra"] = {**(entry.get("extra") or {}), "cle_envoi": key}
+        cycle = entries[0].get("cycle")
+        for attempt in range(self._eq.max_retries + 1):
+            try:
+                if len(entries) == 1:
+                    self._eq.post("/logs", entries[0])
+                else:
+                    self._eq.post_batch("/logs", entries)
+                return
+            except ApiUnavailableError as exc:
+                if self._logs_recorded(key, cycle):
+                    return
+                if attempt == self._eq.max_retries:
+                    log.warning("%d log(s) non envoyé(s) : %s", len(entries), exc)
+                    return
+                log.warning("envoi de logs incertain, relecture avant nouvel essai : %s", exc)
+                self._eq.backoff(attempt)
+            except (ApiRequestError, ApiResponseError) as exc:
+                log.warning("%d log(s) refusé(s) par l'app de l'équipe : %s", len(entries), exc)
+                return
+
+    def _logs_recorded(self, key: str, cycle: str | None) -> bool:
+        """L'envoi portant cette clé est-il déjà en base ? Dans le doute (relecture
+        impossible), on répond non : un doublon vaut mieux qu'une trace perdue."""
         try:
-            self._eq.post("/logs", payload, retry_unsafe=True)
-        except (ApiRequestError, ApiUnavailableError, ApiResponseError) as exc:
-            log.warning("log non envoyé à l'app de l'équipe : %s", exc)
+            rows = (
+                self._eq.all("/logs", cycle=cycle)
+                if cycle
+                else self._eq.all("/logs", tri="-id", limit=PAGE_SIZE)
+            )
+        except (ApiRequestError, ApiUnavailableError, ApiResponseError):
+            return False
+        return any((row.get("extra") or {}).get("cle_envoi") == key for row in rows)
 
     def create_opportunity(self, opportunity: OpportunityCreate) -> WriteResult:
         payload = m.opportunity_to_prof(OpportunityCreate.model_validate(opportunity.model_dump()))
@@ -375,17 +413,7 @@ class ProfApiClient:
         entries = [m.llm_call_log(run_id, call) for call in llm_calls]
         entries.append(m.run_log(run_id, summary, failed=failed))
         for start in range(0, len(entries), LOG_BATCH):
-            self._log_batch(entries[start : start + LOG_BATCH])
-
-    def _log_batch(self, entries: list[dict[str, Any]]) -> None:
-        """Un seul POST pour tout le lot : si une entrée est invalide, rien n'est enregistré."""
-        if len(entries) == 1:
-            self._log(entries[0])
-            return
-        try:
-            self._eq.post_batch("/logs", entries)
-        except (ApiRequestError, ApiUnavailableError, ApiResponseError) as exc:
-            log.warning("lot de %d logs non envoyé à l'app de l'équipe : %s", len(entries), exc)
+            self._send_logs(entries[start : start + LOG_BATCH])
 
     # ─── Administration : refusée, le référentiel appartient au prof ─
 
