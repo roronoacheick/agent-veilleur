@@ -1,0 +1,39 @@
+# Sauvegarde automatique de la base de l'équipe (e4) à intervalle régulier.
+# Chaque exécution lit opportunités/questions/logs via l'API et dépose un artefact
+# (privé, conservé 14 jours) : on a toujours la dernière version, même si la base est
+# coupée ou vidée. Pour restaurer : récupérer l'artefact puis `python scripts/restore_e4.py`.
+#
+# Prérequis : ajouter le secret GitHub Actions VEILLEUR_EQUIPE_API_KEY (clé d'écriture valide).
+name: Backup e4
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"   # toutes les 15 min (GitHub peut décaler un peu)
+  workflow_dispatch: {}       # lancement manuel possible
+
+concurrency:
+  group: backup-e4
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install "httpx>=0.27"
+      - name: Sauvegarde
+        env:
+          VEILLEUR_EQUIPE_API_URL: https://e4.dia3.certif.academy/api/v1
+          VEILLEUR_EQUIPE_API_KEY: ${{ secrets.VEILLEUR_EQUIPE_API_KEY }}
+          BACKUP_DIR: backups
+        run: python scripts/backup_e4.py
+      - name: Dépose l'artefact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e4-backup-${{ github.run_id }}
+          path: backups/
+          retention-days: 14
