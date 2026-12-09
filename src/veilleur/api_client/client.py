@@ -141,9 +141,10 @@ class ApiClient:
         self._raise_for_status(response)
         return self._parse(response, adapter)
 
-    def _write(self, path: str, payload: BaseModel) -> WriteResult:
+    def _write(self, path: str, payload: BaseModel, exclude: set[str] | None = None) -> WriteResult:
         validated = _revalidate(payload)
-        response = self._request("POST", path, json=validated.model_dump(mode="json"))
+        body = validated.model_dump(mode="json", exclude=exclude)
+        response = self._request("POST", path, json=body)
         if response.status_code == 409:
             body = self._parse(response, TypeAdapter(dict[str, Any]))
             if "id" in body:
@@ -194,7 +195,7 @@ class ApiClient:
         return self._write("/opportunities", opportunity)
 
     def create_question(self, question: QuestionCreate) -> WriteResult:
-        return self._write("/questions", question)
+        return self._write("/questions", question, exclude={"subject"})
 
     def set_cycle(self, run_id: str) -> None:
         """Sans effet : notre imitation n'a pas de logs côté base."""

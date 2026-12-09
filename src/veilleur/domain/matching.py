@@ -101,3 +101,55 @@ class EntityMatcher:
             if theme is not None:
                 return Candidate(cluster, theme, [], [])
         return None
+
+
+@dataclass(frozen=True, slots=True)
+class Ambiguity:
+    """Un terme cité qui désigne plusieurs entités du référentiel : on demande, on ne devine pas."""
+
+    term: str
+    entities: tuple[Entity, ...]
+
+    @property
+    def followed(self) -> list[Entity]:
+        return [e for e in self.entities if e.active]
+
+
+def _word(term: str) -> re.Pattern[str]:
+    return re.compile(r"(?<![a-z0-9])" + re.escape(term) + r"(?![a-z0-9])")
+
+
+class AmbiguityDetector:
+    """Termes (nom ou alias) contenus dans les termes d'une autre entité, actives et
+    inactives comprises (« Racing » : alias d'une entité, mot de « Racing Club de Lens »).
+    Un texte qui cite le terme seul, sans le nom complet d'aucune entité, est ambigu."""
+
+    def __init__(self, entities: Iterable[Entity]) -> None:
+        terms = [
+            (fold(t), t, e)
+            for e in entities
+            for t in e.search_terms
+            if not _is_acronym(t) and fold(t)
+        ]
+        self._terms: list[tuple[re.Pattern[str], str, tuple[Entity, ...], list[str]]] = []
+        for folded, original, entity in terms:
+            pattern = _word(folded)
+            owners = {entity.id: entity}
+            longer = []
+            for other_folded, _, other in terms:
+                if other_folded != folded and pattern.search(other_folded):
+                    owners.setdefault(other.id, other)
+                    longer.append(other_folded)
+            if len(owners) > 1 and any(e.active for e in owners.values()):
+                ordered = tuple(sorted(owners.values(), key=lambda e: e.id))
+                self._terms.append((pattern, original, ordered, longer))
+
+    def find(self, text: str) -> Ambiguity | None:
+        folded = fold(text)
+        for pattern, original, owners, longer in self._terms:
+            stripped = folded
+            for full in sorted(longer, key=len, reverse=True):
+                stripped = _word(full).sub(" ", stripped)
+            if pattern.search(stripped):
+                return Ambiguity(original, owners)
+        return None

@@ -184,6 +184,7 @@ class QuestionCreate(_Strict):
     question: str = Field(min_length=10, max_length=500)
     context: str = Field(default="", max_length=1000)
     source_urls: list[HttpUrl] = Field(default_factory=list, max_length=20)
+    subject: str | None = Field(default=None, max_length=300)
     created_at: AwareDatetime
 
 

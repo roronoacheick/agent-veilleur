@@ -536,3 +536,42 @@ def test_cursor_is_kept_in_the_team_app(prof: FakeProf) -> None:
         "vus": ["entites:3:x"],
     }
     assert {r["action"] for r in prof.tables["logs"]} == {"curseur"}
+
+
+def _founding_question(n: int) -> QuestionCreate:
+    return QuestionCreate(
+        idempotency_key=idempotency_key("missing-founding-date", 1, n),
+        theme_id=1,
+        reason=QuestionReason.MISSING_INFO,
+        question="Quelle est la date exacte de fondation du Paris Saint-Germain ?",
+        context="Aucune date vérifiée : mis de côté en attendant la réponse.",
+        subject="entites/1",
+        created_at=NOW,
+    )
+
+
+def test_question_says_what_it_is_about_and_what_is_set_aside(prof: FakeProf) -> None:
+    with _client(prof) as api:
+        assert api.create_question(_founding_question(1)).created
+
+    [row] = prof.tables["questions"]
+    assert row["objet"] == "entites/1"
+    [log] = [entry for entry in prof.tables["logs"] if entry["action"] == "question"]
+    assert "mis de côté" in log["raison"]
+    assert "le reste du cycle continue" in log["raison"]
+
+
+def test_no_second_question_while_one_is_open_on_the_same_object(prof: FakeProf) -> None:
+    with _client(prof) as api:
+        first = api.create_question(_founding_question(1))
+        again = api.create_question(_founding_question(2))
+
+    assert (again.status, again.id) == ("duplicate", first.id)
+    assert len(prof.tables["questions"]) == 1
+
+
+def test_a_closed_question_does_not_block_a_new_one(prof: FakeProf) -> None:
+    with _client(prof) as api:
+        api.create_question(_founding_question(1))
+        prof.tables["questions"][0]["statut"] = "close"
+        assert api.create_question(_founding_question(2)).created

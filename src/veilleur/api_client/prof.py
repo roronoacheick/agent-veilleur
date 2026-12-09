@@ -374,8 +374,21 @@ class ProfApiClient:
             )
         return result
 
+    def _open_question_on(self, subject: str | None) -> int | None:
+        """Une question encore ouverte sur le même objet : on n'en ouvre pas une deuxième."""
+        if not subject:
+            return None
+        for row in self._eq.all("/questions", objet=subject):
+            if row.get("objet") == subject and row.get("statut") in (None, "ouverte"):
+                return int(row["id"])
+        return None
+
     def create_question(self, question: QuestionCreate) -> WriteResult:
         payload = m.question_to_prof(QuestionCreate.model_validate(question.model_dump()))
+        existing = self._open_question_on(payload["objet"])
+        if existing is not None:
+            self._known_keys("/questions")[question.idempotency_key] = existing
+            return WriteResult(id=existing, status="duplicate")
         result = self._create("/questions", question.idempotency_key, payload)
         if result.created:
             self._log(
@@ -383,7 +396,9 @@ class ProfApiClient:
                     self._cycle,
                     "question",
                     f"questions/{result.id}",
-                    question.context or question.question,
+                    f"Doute : {question.question} En attente d'une réponse humaine : ce qui "
+                    f"en dépend est mis de côté, le reste du cycle continue. "
+                    f"{question.context}",
                     payload["sources"],
                 )
             )

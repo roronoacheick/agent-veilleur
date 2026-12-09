@@ -9,6 +9,7 @@ from tests.helpers import NOW, pipeline_config
 from veilleur.config.pipeline import ScoreWeights
 from veilleur.domain import Entity, OpportunityType, Theme
 from veilleur.domain.articles import Article, Candidate, Cluster
+from veilleur.domain.matching import AmbiguityDetector
 from veilleur.pipeline.dedup import deduplicate
 from veilleur.pipeline.normalize import article_id, canonicalize_url
 from veilleur.pipeline.prefilter import EntityMatcher
@@ -195,3 +196,32 @@ def test_freshness_decays_with_age() -> None:
 def test_score_weights_must_sum_to_one() -> None:
     with pytest.raises(ValidationError, match="somme des poids"):
         ScoreWeights(relevance=0.5, freshness=0.5, virality=0.5, reliability=0.5)
+
+
+def _club(id_: int, name: str, aliases: list[str], active: bool) -> Entity:
+    return Entity(id=id_, theme_id=1, type="club", name=name, aliases=aliases, active=active)
+
+
+AMBIGUOUS_REFERENTIAL = [
+    _club(4, "RC Lens", ["Racing Club de Lens", "Sang et Or"], True),
+    _club(14, "Racing Club de Valmont", ["Racing", "RCV"], False),
+    _club(1, "Paris Saint-Germain", ["PSG", "Paris SG"], True),
+]
+
+
+@pytest.mark.parametrize(
+    ("text", "ambiguous"),
+    [
+        ("Le Racing s'impose face à Clermont", True),
+        ("Le Racing Club de Lens enchaîne", False),
+        ("Le Racing Club de Valmont en crise", False),
+        ("Le PSG gagne encore", False),
+        ("Le Racing Club de Lens et le Racing", True),
+    ],
+)
+def test_a_name_shared_by_two_entities_is_ambiguous(text: str, ambiguous: bool) -> None:
+    found = AmbiguityDetector(AMBIGUOUS_REFERENTIAL).find(text)
+    assert (found is not None) is ambiguous
+    if found:
+        assert found.term == "Racing"
+        assert [e.name for e in found.followed] == ["RC Lens"]

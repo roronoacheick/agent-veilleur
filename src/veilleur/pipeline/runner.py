@@ -21,12 +21,13 @@ from datetime import UTC, datetime
 
 from pydantic import ValidationError
 
-from veilleur.api_client import ApiError, OpportunityStore
+from veilleur.api_client import ApiError, OpportunityStore, ProfApiClient
 from veilleur.collectors import CollectContext, CollectorRegistry
 from veilleur.config.pipeline import PipelineConfig
 from veilleur.config.sources import SourcesFile
-from veilleur.domain.articles import Article, Candidate, RawItem, Rejection
+from veilleur.domain.articles import Article, Candidate, Cluster, RawItem, Rejection
 from veilleur.domain.keys import idempotency_key
+from veilleur.domain.matching import Ambiguity, AmbiguityDetector
 from veilleur.domain.models import (
     OpportunityCreate,
     OpportunityType,
@@ -258,6 +259,7 @@ class Pipeline:
         entities = {t.id: self._api.list_entities(t.id) for t in themes}
         ctx = CollectContext(themes=themes, entities_by_theme=entities, now=now)
         self._ask_about_uncovered_themes(ctx, report, now)
+        self._ask_about_missing_facts(ctx, report, now)
 
         raw_items = self._collect(ctx, report)
         self._stage(report, "analyse")
@@ -277,12 +279,18 @@ class Pipeline:
         clusters = deduplicate(articles, self._config.dedup.title_similarity)
         report.funnel["unique"] = len(clusters)
 
-        # Pré-filtrage par entités suivies
+        # Pré-filtrage par entités suivies ; un nom ambigu devient une question
         matcher = EntityMatcher(themes, entities)
+        detector = AmbiguityDetector(self._api.list_entities(active_only=False))
+        asked: set[str] = set()
         candidates = []
         for cluster in clusters:
             candidate = matcher.to_candidate(cluster, self._config.prefilter.min_entity_matches)
-            if candidate is None:
+            if candidate is None and self._ask_about_ambiguity(
+                cluster, detector, asked, report, now
+            ):
+                report.rejections["prefilter: entité ambiguë, mise de côté (question posée)"] += 1
+            elif candidate is None:
                 report.rejections["prefilter: aucune entité suivie citée"] += 1
             elif self._already_settled(candidate, now):
                 report.rejections["historique: déjà traité lors d'un run précédent"] += 1
@@ -697,6 +705,35 @@ class Pipeline:
             results.append(result)
         return results
 
+    def _ask_about_ambiguity(
+        self,
+        cluster: Cluster,
+        detector: AmbiguityDetector,
+        asked: set[str],
+        report: RunReport,
+        now: datetime,
+    ) -> bool:
+        """Règle 4 : un nom qui désigne plusieurs entités → question, jamais une supposition.
+
+        L'article est mis de côté (aucune opportunité écrite) en attendant la réponse.
+        """
+        if len(asked) >= self._config.prefilter.max_ambiguity_questions:
+            return False
+        ambiguity = detector.find(cluster.text)
+        if ambiguity is None or not ambiguity.followed:
+            return False
+        rep = cluster.representative
+        key = idempotency_key("ambiguous-entity", rep.canonical_url)
+        if self._state is not None and self._state.settled_outcome(
+            key, now, self._config.state.seen_retention_days
+        ):
+            return True
+        report.questions.append(_ambiguity_question(ambiguity, cluster, key, now))
+        asked.add(key)
+        if self._state is not None and not report.dry_run:
+            self._state.settle(key, rep.canonical_url, "question", now)
+        return True
+
     def _ask_about_uncovered_themes(
         self, ctx: CollectContext, report: RunReport, now: datetime
     ) -> None:
@@ -715,9 +752,52 @@ class Pipeline:
                         "quels flux ajouter dans config/sources.yaml ?"
                     ),
                     context="La thématique est active en base mais aucune source ne la couvre.",
+                    subject=f"thematiques/{theme.id}",
                     created_at=now,
                 )
             )
+
+    def _ask_about_missing_facts(
+        self, ctx: CollectContext, report: RunReport, now: datetime
+    ) -> None:
+        """Règle 4 : pas de date de fondation vérifiée → pas d'anniversaire inventé, on demande.
+
+        Une seule question par club ; l'anniversaire reste de côté jusqu'à la réponse. Sur
+        les API du prof seulement : leur référentiel ne donne aucune date, les nôtres sont
+        vérifiées à la main dans config/entity_facts.yaml.
+        """
+        if not isinstance(self._api, ProfApiClient):
+            return
+        for theme in ctx.themes:
+            for entity in ctx.entities_by_theme.get(theme.id, []):
+                if entity.type != "club" or entity.metadata.get("founded"):
+                    continue
+                key = idempotency_key("missing-founding-date", entity.id)
+                if self._state is not None and self._state.settled_outcome(
+                    key, now, self._config.state.seen_retention_days
+                ):
+                    continue
+                report.questions.append(
+                    QuestionCreate(
+                        idempotency_key=key,
+                        theme_id=theme.id,
+                        reason=QuestionReason.MISSING_INFO,
+                        question=(
+                            f"Quelle est la date exacte de fondation de « {entity.name} », "
+                            "avec une source qui la prouve ?"
+                        ),
+                        context=(
+                            "Aucune date de fondation vérifiée dans config/entity_facts.yaml : "
+                            "l'agent n'invente pas de date, donc aucun anniversaire n'est "
+                            "proposé pour ce club. Mis de côté en attendant la réponse ; le "
+                            "reste du cycle continue."
+                        ),
+                        subject=f"entites/{entity.id}",
+                        created_at=now,
+                    )
+                )
+                if self._state is not None and not report.dry_run:
+                    self._state.settle(key, f"entites/{entity.id}", "question", now)
 
 
 def build_opportunity(item: ScoredCandidate, now: datetime) -> OpportunityCreate:
@@ -756,4 +836,31 @@ def build_opportunity(item: ScoredCandidate, now: datetime) -> OpportunityCreate
         sensitive=reason is not None,
         sensitive_reason=truncate(reason, 300) if reason else None,
         detected_at=now,
+    )
+
+
+def _ambiguity_question(
+    ambiguity: Ambiguity, cluster: Cluster, key: str, now: datetime
+) -> QuestionCreate:
+    rep = cluster.representative
+    followed = " ou ".join(e.name for e in ambiguity.followed)
+    owners = ", ".join(
+        e.name + ("" if e.active else " (inactive, non suivie)") for e in ambiguity.entities
+    )
+    return QuestionCreate(
+        idempotency_key=key,
+        theme_id=ambiguity.followed[0].theme_id,
+        reason=QuestionReason.AMBIGUOUS,
+        question=truncate(
+            f"L'article parle du « {ambiguity.term} » : {followed} (suivi) ou homonyme ?", 500
+        ),
+        context=truncate(
+            f"« {ambiguity.term} » désigne plusieurs entités du référentiel : {owners}. "
+            f"Article : {rep.title} — {rep.publisher}. Opportunité mise de côté en attendant "
+            "la réponse ; le reste du cycle continue.",
+            1000,
+        ),
+        source_urls=[a.url for a in cluster.articles][:20],
+        subject=rep.canonical_url[:300],
+        created_at=now,
     )

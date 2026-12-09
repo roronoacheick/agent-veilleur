@@ -251,10 +251,20 @@ def opportunity_from_prof(data: dict[str, Any]) -> Opportunity | None:
 # ─── Questions ─────────────────────────────────────────────────────
 
 
+def question_subject(question: QuestionCreate) -> str | None:
+    """Objet de la question : l'entrée en doute, l'article, ou la thématique sans source."""
+    if question.subject:
+        return question.subject
+    if question.source_urls:
+        return str(question.source_urls[0])[:300]
+    return f"thematiques/{question.theme_id}" if question.theme_id else None
+
+
 def question_to_prof(question: QuestionCreate) -> dict[str, Any]:
     return {
         "question": question.question,
         "contexte": question.context or None,
+        "objet": question_subject(question),
         "sources": [str(u) for u in question.source_urls][:50],
         "priorite": "haute" if question.reason == QuestionReason.CONTRADICTORY else "normale",
         "extra": {

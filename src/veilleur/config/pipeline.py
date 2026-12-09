@@ -37,6 +37,7 @@ class DedupConfig(_Cfg):
 
 class PrefilterConfig(_Cfg):
     min_entity_matches: int = Field(default=1, ge=1)
+    max_ambiguity_questions: int = Field(default=3, ge=0, le=20)
 
 
 class ScoreWeights(_Cfg):
