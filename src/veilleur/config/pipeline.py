@@ -100,6 +100,7 @@ class LlmConfig(_Cfg):
     run_token_budget: int = Field(default=60000, ge=0)
     window_token_budget: int = Field(default=300000, ge=0)  # 0 = pas de plafond glissant
     window_hours: int = Field(default=12, ge=1, le=168)
+    max_batch_retries: int = Field(default=1, ge=0, le=2)  # nouvel essai d'un lot mal formé
     cache_ttl_hours: float = Field(default=168, gt=0)
     pricing_usd_per_mtok: dict[str, ModelPricing] = Field(default_factory=dict)
 

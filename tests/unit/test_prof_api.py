@@ -130,6 +130,8 @@ class FakeProf:
                 return httpx.Response(422, json={"erreur": {"code": "validation"}})
             start = len(table) + 1
             table.extend({**row, "id": start + i} for i, row in enumerate(body))
+            if failure == "after_write":
+                raise httpx.ReadTimeout("délai dépassé après l'enregistrement", request=request)
             ids = list(range(start, start + len(body)))
             return httpx.Response(201, json={"crees": len(body), "ids": ids})
         if _name(request) == "opportunites":
@@ -415,8 +417,9 @@ def test_run_summary_goes_to_team_logs(prof: FakeProf) -> None:
     assert entry["action"] == "resume"
     assert entry["statut"] == "succes"
     assert entry["resume"].startswith("Cycle c-002 : 40 articles lus")
-    assert entry["tokens_entree"] == 1000
-    assert entry["tokens_sortie"] == 300
+    # Tokens déclarés par les lignes appel_llm, pas par le résumé (sinon comptés deux fois).
+    assert (entry["tokens_entree"], entry["tokens_sortie"]) == (None, None)
+    assert entry["extra"]["bilan"]["llm"]["tokens"]["output"] == 300
     assert "quarantaine" in entry["doutes"]
     assert "reportés" in entry["doutes"]
 
@@ -451,6 +454,53 @@ def test_each_llm_call_is_declared_in_one_batch_at_end_of_cycle(prof: FakeProf) 
     assert failed["doutes"] == "JSON non conforme"
     assert "tentative 2" in failed["raison"]
     assert summary["action"] == "resume"
+
+
+def test_tokens_of_a_cycle_are_declared_once_in_the_logs_table(prof: FakeProf) -> None:
+    # Le résumé ne redéclare pas les tokens des lignes appel_llm : la somme reste juste.
+    summary = {"llm": {"model": "openai/gpt-oss-20b", "tokens": {"input": 800, "output": 600}}}
+    with _client(prof) as api:
+        api.record_run("c-004", summary, llm_calls=[_call(), _call()])
+    logs = prof.tables["logs"]
+    declared = sum((r.get("tokens_entree") or 0) + (r.get("tokens_sortie") or 0) for r in logs)
+    assert declared == 2 * (1500 + 300)
+    assert logs[-1]["tokens_entree"] is None
+    assert logs[-1]["extra"]["tokens_declares"] == "lignes appel_llm"
+
+
+def test_cycle_summary_never_declares_tokens(prof: FakeProf) -> None:
+    # Les appels LLM sont journalisés dès l'étape LLM : le résumé ne les recompte jamais.
+    summary = {"llm": {"model": "openai/gpt-oss-20b", "tokens": {"input": 800, "output": 600}}}
+    with _client(prof) as api:
+        api.record_llm_calls("c-005", [_call()])
+        api.record_run("c-005", summary)
+    calls, resume = prof.tables["logs"]
+    assert (calls["tokens_entree"], calls["tokens_sortie"]) == (1500, 300)
+    assert (resume["tokens_entree"], resume["tokens_sortie"]) == (None, None)
+    assert resume["extra"]["bilan"]["llm"]["tokens"]["input"] == 800
+
+
+def test_slow_server_never_doubles_a_batch_of_logs(prof: FakeProf) -> None:
+    # Bug du 09/12 : lot enregistré, réponse perdue, lot renvoyé → tokens comptés deux fois.
+    prof.post_failures = ["after_write"]
+    with _client(prof) as api:
+        api.record_run("c-005", {"created": 1}, llm_calls=[_call(), _call()])
+    assert [e["action"] for e in prof.tables["logs"]] == ["appel_llm", "appel_llm", "resume"]
+
+
+def test_slow_server_never_doubles_a_single_log(prof: FakeProf) -> None:
+    with _client(prof) as api:
+        api.set_cycle("c-006")
+        prof.post_failures = ["", "after_write"]  # l'opportunité passe, son log traîne
+        api.create_opportunity(_opportunity())
+    assert [e["action"] for e in prof.tables["logs"]] == ["ecriture"]
+
+
+def test_batch_not_recorded_is_sent_again(prof: FakeProf) -> None:
+    prof.post_failures = ["before_write"]
+    with _client(prof) as api:
+        api.record_run("c-007", {"created": 1}, llm_calls=[_call()])
+    assert len(prof.tables["logs"]) == 2  # renvoyé une fois, enregistré une fois
 
 
 def test_more_than_500_logs_are_split_into_batches(prof: FakeProf) -> None:

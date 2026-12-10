@@ -21,6 +21,7 @@ from veilleur.api_client import ApiClient
 from veilleur.config import SourcesFile
 from veilleur.llm import AssessmentCache, AssessmentOut, FakeProvider, LlmItem, LlmScorer
 from veilleur.pipeline import Pipeline
+from veilleur.runtime.state import StateStore
 from veilleur.security import InjectionDetector, load_security_config
 
 TRAP_URL = "https://trap.example.org/rss.xml"
@@ -42,7 +43,9 @@ def sources_with_trap() -> SourcesFile:
     return SourcesFile.model_validate(base)
 
 
-def make_pipeline(api: ApiClient, provider: FakeProvider, **llm_cfg: Any) -> Pipeline:
+def make_pipeline(
+    api: ApiClient, provider: FakeProvider, state: StateStore | None = None, **llm_cfg: Any
+) -> Pipeline:
     web = FakeWeb()
     web.routes[TRAP_URL] = httpx.Response(200, content=fixture("trapped.xml"))
     config = pipeline_config()
@@ -54,6 +57,7 @@ def make_pipeline(api: ApiClient, provider: FakeProvider, **llm_cfg: Any) -> Pip
         make_registry(make_fetcher(web)),
         detector=DETECTOR,
         llm=scorer,
+        state=state,
         clock=lambda: NOW,
     )
 
@@ -192,9 +196,10 @@ def test_scores_and_summary_merge_llm_judgment_with_measured_facts(api: ApiClien
 
 
 def test_second_run_costs_nothing_thanks_to_cache(api: ApiClient) -> None:
+    # Essais à blanc : rien n'est écrit, c'est donc le cache qui évite le second appel.
     pipeline = make_pipeline(api, scripted({}))
-    first = pipeline.run_once()
-    second = pipeline.run_once()
+    first = pipeline.run_once(dry_run=True)
+    second = pipeline.run_once(dry_run=True)
     assert first.llm is not None
     assert second.llm is not None
     assert first.llm.calls == 1  # 5 candidats sûrs, un seul lot
@@ -234,3 +239,14 @@ def test_batch_size_controls_number_of_calls(api: ApiClient, batch_size: int) ->
     report = make_pipeline(api, scripted({}), batch_size=batch_size).run_once()
     assert report.llm is not None
     assert report.llm.calls == -(-5 // batch_size)
+
+
+def test_entries_already_in_base_never_reach_the_llm(api: ApiClient) -> None:
+    # Nouvelle machine : cache et état local vides, mais la base de l'équipe est relue.
+    first = make_pipeline(api, scripted({})).run_once()
+    second = make_pipeline(api, scripted({})).run_once()
+    assert first.created == 5
+    assert second.llm is not None
+    assert second.llm.calls == 0
+    assert second.llm.usage.total == 0
+    assert second.rejections["historique: déjà en base (relu avant le LLM)"] == 5
