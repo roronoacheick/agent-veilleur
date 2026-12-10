@@ -58,6 +58,20 @@ class FakeProf:
             {"id": 13, "thematique_id": 1, "type": "club", "nom": "Olympique de Valmont",
              "alias": ["OV"], "ville": "Valmont", "active": False},
         ]  # fmt: skip
+        self.charte = [
+            {"id": 1, "rubrique": "ton", "titre": "Ton", "contenu": "Complice.", "reseau": None},
+            {"id": 5, "rubrique": "interdits", "titre": "Interdits",
+             "contenu": "Pas de rebond sur un drame.", "reseau": None},
+        ]  # fmt: skip
+        self.profil = [
+            {"id": 4, "rubrique": "budget", "titre": "Budget maximal par événement",
+             "contenu": "Au-delà, validation des deux cofondatrices.", "valeur": 150},
+        ]  # fmt: skip
+        self.zones = [
+            {"id": 4, "nom": "Lyon", "type": "ville", "priorite": 2, "active": True},
+            {"id": 1, "nom": "Paris", "type": "ville", "priorite": 1, "active": True},
+            {"id": 9, "nom": "Valmont", "type": "ville", "priorite": 1, "active": False},
+        ]
         self.tables: dict[str, list[dict[str, Any]]] = {
             "opportunites": [],
             "questions": [],
@@ -65,7 +79,8 @@ class FakeProf:
         }
         self.requests: list[httpx.Request] = []
         self.throttle_next = 0
-        self.post_failures: list[str] = []  # « after_write », « before_write » ou « 503 »
+        self.post_failures: list[str] = []  # after_write, late_write, before_write ou 503
+        self.pending_write: list[Any] | None = None
 
     def reference(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
@@ -73,7 +88,14 @@ class FakeProf:
             return httpx.Response(403, text="<html>403 Forbidden</html>")
         if request.method != "GET":
             return httpx.Response(403, json={"erreur": {"code": "lecture_seule", "message": "x"}})
-        rows = {"thematiques": self.themes, "entites": self.entities, "sources": []}
+        rows = {
+            "thematiques": self.themes,
+            "entites": self.entities,
+            "sources": [],
+            "charte": self.charte,
+            "profil": self.profil,
+            "zones": self.zones,
+        }
         return self._page(rows[_name(request)], request)
 
     def equipe(self, request: httpx.Request) -> httpx.Response:
@@ -81,7 +103,20 @@ class FakeProf:
         if self.throttle_next:
             self.throttle_next -= 1
             return httpx.Response(429, headers={"retry-after": "1"}, json={"erreur": {}})
-        table = self.tables[_name(request)]
+        name, _, entry = _name(request).partition("/")
+        table = self.tables[name]
+        if self.pending_write and request.method == "GET":  # écriture tardive : visible ensuite
+            self.pending_write[1] -= 1
+            if self.pending_write[1] < 0:
+                table.append(self.pending_write[0])
+                self.pending_write = None
+        if entry:
+            [row] = [r for r in table if r["id"] == int(entry)] or [None]
+            if row is None:
+                return httpx.Response(404, json={"erreur": {"code": "introuvable"}})
+            if request.method == "PATCH":
+                row.update(json.loads(request.content))
+            return httpx.Response(200, json=row)
         if request.method == "GET":
             return self._page(table, request)
         failure = self.post_failures.pop(0) if self.post_failures else None
@@ -108,6 +143,9 @@ class FakeProf:
                     json={"erreur": {"code": "validation", "message": "x", "details": details}},
                 )
         row = {**body, "id": len(table) + 1, "created_at": "2026-12-08T15:00:00Z"}
+        if failure == "late_write":  # enregistrée, mais invisible pendant 2 lectures
+            self.pending_write = [row, 2]
+            raise httpx.ReadTimeout("délai dépassé, écriture encore en cours", request=request)
         table.append(row)
         if failure == "after_write":
             raise httpx.ReadTimeout("délai dépassé après l'enregistrement", request=request)
@@ -115,8 +153,9 @@ class FakeProf:
 
     @staticmethod
     def _page(rows: list[dict[str, Any]], request: httpx.Request) -> httpx.Response:
-        if action := request.url.params.get("action"):
-            rows = [r for r in rows if r.get("action") == action]
+        for field in ("action", "titre", "objet"):
+            if value := request.url.params.get(field):
+                rows = [r for r in rows if r.get(field) == value]
         if request.url.params.get("tri") == "-id":
             rows = sorted(rows, key=lambda r: -r["id"])
         size = int(request.url.params.get("par_page", 50))
@@ -378,8 +417,9 @@ def test_run_summary_goes_to_team_logs(prof: FakeProf) -> None:
     assert entry["action"] == "resume"
     assert entry["statut"] == "succes"
     assert entry["resume"].startswith("Cycle c-002 : 40 articles lus")
-    assert entry["tokens_entree"] == 1000
-    assert entry["tokens_sortie"] == 300
+    # Tokens déclarés par les lignes appel_llm, pas par le résumé (sinon comptés deux fois).
+    assert (entry["tokens_entree"], entry["tokens_sortie"]) == (None, None)
+    assert entry["extra"]["bilan"]["llm"]["tokens"]["output"] == 300
     assert "quarantaine" in entry["doutes"]
     assert "reportés" in entry["doutes"]
 
@@ -428,12 +468,16 @@ def test_tokens_of_a_cycle_are_declared_once_in_the_logs_table(prof: FakeProf) -
     assert logs[-1]["extra"]["tokens_declares"] == "lignes appel_llm"
 
 
-def test_cycle_without_llm_call_declares_its_tokens_in_the_summary(prof: FakeProf) -> None:
-    summary = {"llm": {"model": "claude-haiku-5-5", "tokens": {"input": 800, "output": 600}}}
+def test_cycle_summary_never_declares_tokens(prof: FakeProf) -> None:
+    # Les appels LLM sont journalisés dès l'étape LLM : le résumé ne les recompte jamais.
+    summary = {"llm": {"model": "openai/gpt-oss-20b", "tokens": {"input": 800, "output": 600}}}
     with _client(prof) as api:
+        api.record_llm_calls("c-005", [_call()])
         api.record_run("c-005", summary)
-    [log] = prof.tables["logs"]
-    assert (log["tokens_entree"], log["tokens_sortie"]) == (800, 600)
+    calls, resume = prof.tables["logs"]
+    assert (calls["tokens_entree"], calls["tokens_sortie"]) == (1500, 300)
+    assert (resume["tokens_entree"], resume["tokens_sortie"]) == (None, None)
+    assert resume["extra"]["bilan"]["llm"]["tokens"]["input"] == 800
 
 
 def test_slow_server_never_doubles_a_batch_of_logs(prof: FakeProf) -> None:
@@ -620,3 +664,63 @@ def test_a_closed_question_does_not_block_a_new_one(prof: FakeProf) -> None:
         api.create_question(_founding_question(1))
         prof.tables["questions"][0]["statut"] = "close"
         assert api.create_question(_founding_question(2)).created
+
+
+def test_late_server_write_is_found_before_writing_again(prof: FakeProf) -> None:
+    """Cette nuit : écriture enregistrée sans réponse, relue trop tôt, puis doublée."""
+    prof.post_failures = ["late_write"]
+    sleeps: list[float] = []
+    with _client(prof, sleeps) as api:
+        result = api.create_opportunity(_opportunity())
+
+    assert (result.status, result.id) == ("created", 1)
+    assert len(prof.tables["opportunites"]) == 1
+    posts = [r for r in prof.requests if r.method == "POST" and _name(r) == "opportunites"]
+    assert len(posts) == 1
+    assert sum(sleeps) >= 2.0  # on a laissé le temps au serveur
+
+
+def test_entry_written_elsewhere_since_the_cycle_started_is_not_doubled(prof: FakeProf) -> None:
+    with _client(prof) as api:
+        api.set_cycle("c1")
+        api.create_opportunity(_opportunity(title="Autre"))  # lecture de l'app en début de cycle
+        with _client(prof) as other_agent:
+            other_agent.create_opportunity(_opportunity())
+        again = api.create_opportunity(_opportunity())
+
+    assert again.status == "duplicate"
+    assert len(prof.tables["opportunites"]) == 2
+
+
+def test_each_cycle_rereads_the_app(prof: FakeProf) -> None:
+    with _client(prof) as api:
+        api.set_cycle("c1")
+        api.create_opportunity(_opportunity(title="Autre"))
+        prof.tables["opportunites"].clear()  # la base a changé entre deux cycles
+        api.set_cycle("c2")
+        assert api.create_opportunity(_opportunity(title="Autre")).status == "created"
+
+
+def test_existing_entry_is_updated_not_duplicated(prof: FakeProf) -> None:
+    with _client(prof) as api:
+        api.create_opportunity(_opportunity())
+        prof.tables["opportunites"][0].update(statut="en_cours", score=1)  # humain + ancien score
+        result = api.create_opportunity(_opportunity())
+
+    assert result.status == "updated"
+    [row] = prof.tables["opportunites"]
+    assert row["score"] != 1
+    assert row["statut"] == "en_cours"  # le choix de l'équipe n'est pas touché
+    [update] = [e for e in prof.tables["logs"] if e["action"] == "mise_a_jour"]
+    assert "score" in update["raison"]
+
+
+def test_unchanged_or_deleted_entry_is_left_alone(prof: FakeProf) -> None:
+    with _client(prof) as api:
+        api.create_opportunity(_opportunity())
+        assert api.create_opportunity(_opportunity()).status == "duplicate"
+        prof.tables["opportunites"][0].update(deleted_at="2026-12-10T09:00:00Z", score=1)
+        assert api.create_opportunity(_opportunity()).status == "duplicate"
+
+    assert prof.tables["opportunites"][0]["score"] == 1
+    assert not [r for r in prof.requests if r.method == "PATCH"]

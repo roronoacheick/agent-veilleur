@@ -13,7 +13,8 @@ Règles de comptage, toutes visibles dans le CSV :
   deux fois ;
 - une ligne en double (même contenu envoyé deux fois, bug corrigé le 09/12) n'est
   comptée qu'une fois ; le total brut est donné aussi ;
-- entrées utiles = opportunités distinctes écrites (``ecriture`` → ``opportunites/<id>``).
+- entrées utiles = opportunités distinctes écrites ou mises à jour (``ecriture`` ou
+  ``mise_a_jour`` → ``opportunites/<id>``).
 
 Usage :
     python scripts/tokens_nuit.py logs.jsonl --debut 2026-12-09T19:00 --fin 2026-12-10T09:00
@@ -33,7 +34,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 PARIS = ZoneInfo("Europe/Paris")
-USEFUL_ACTIONS = {"ecriture"}  # opportunité créée (l'agent ne fait pas de mise à jour)
+USEFUL_ACTIONS = {"ecriture", "mise_a_jour"}  # opportunité créée ou mise à jour
 
 
 def parse_time(value: str) -> datetime:

@@ -17,6 +17,7 @@ from zoneinfo import ZoneInfo
 from pydantic import ValidationError
 
 from veilleur import __version__
+from veilleur.domain.charter import Charter, CharterRule
 from veilleur.domain.keys import idempotency_key
 from veilleur.domain.models import (
     Entity,
@@ -55,6 +56,35 @@ CONFIRMED_RELIABILITY = 0.8
 
 
 # ─── Lecture du référentiel (app de référence) ─────────────────────
+
+
+def charter_from_prof(
+    charte: list[dict[str, Any]], profil: list[dict[str, Any]], zones: list[dict[str, Any]]
+) -> Charter:
+    """Charte, profil et zones actives de l'app de référence (ordre stable : par id)."""
+
+    def rule(row: dict[str, Any]) -> CharterRule:
+        value = row.get("valeur")
+        return CharterRule(
+            rubric=str(row.get("rubrique") or ""),
+            title=str(row.get("titre") or ""),
+            content=str(row.get("contenu") or ""),
+            network=row.get("reseau") or None,
+            value=float(value) if isinstance(value, int | float) else None,
+        )
+
+    def by_id(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        return sorted((r for r in rows if not r.get("deleted_at")), key=lambda r: r["id"])
+
+    return Charter(
+        rules=tuple(rule(r) for r in by_id(charte)),
+        profile=tuple(rule(r) for r in by_id(profil)),
+        zones=tuple(
+            (str(z["nom"]), int(z.get("priorite") or 9))
+            for z in sorted(by_id(zones), key=lambda z: (z.get("priorite") or 9, z["id"]))
+            if z.get("active", True)
+        ),
+    )
 
 
 def theme_from_prof(data: dict[str, Any]) -> Theme:
@@ -306,28 +336,40 @@ def question_from_prof(data: dict[str, Any]) -> Question | None:
 # ─── Logs ──────────────────────────────────────────────────────────
 
 
-def run_log(
-    run_id: str,
-    summary: dict[str, Any],
-    *,
-    failed: str | None = None,
-    calls_logged: bool = False,
-) -> dict[str, Any]:
+def run_log(run_id: str, summary: dict[str, Any], *, failed: str | None = None) -> dict[str, Any]:
     """Résumé lisible d'un cycle, en fin de run (journal de confiance côté équipe).
 
-    ``calls_logged`` : les appels au LLM du cycle ont déjà leur ligne ``appel_llm`` avec
-    leurs tokens. Le résumé n'en redéclare alors aucun, sinon la somme de la table ``logs``
-    compterait chaque token deux fois ; le total du cycle reste lisible dans ``extra.bilan``.
+    Il ne déclare aucun token : chaque appel au LLM a déjà sa ligne ``appel_llm`` (envoyée dès
+    l'étape LLM, ou en fin de cycle si cet envoi a échoué). Les redéclarer ici ferait compter
+    chaque token deux fois dans la table ``logs`` ; le total du cycle reste dans ``extra.bilan``.
     """
     funnel = summary.get("funnel") or {}
     llm = summary.get("llm") or {}
-    tokens = llm.get("tokens") or {}
     phrase = (
         f"Cycle {run_id} : {funnel.get('collected', 0)} articles lus, "
         f"{funnel.get('candidates', 0)} candidats, {summary.get('created', 0)} opportunités "
-        f"créées, {summary.get('duplicates', 0)} doublons, {summary.get('questions', 0)} "
+        f"créées, {summary.get('updated', 0)} mises à jour, {summary.get('duplicates', 0)} "
+        f"doublons évités, {summary.get('questions', 0)} "
         f"question(s) posée(s)."
     )
+    charter = summary.get("charte") or {}
+    if charter:
+        budget = charter.get("budget_max")
+        phrase += (
+            f" Charte v{charter.get('version')} relue ({charter.get('regles')} règles"
+            + (f", budget {budget:g} €" if isinstance(budget, int | float) else "")
+            + ")."
+        )
+    if summary.get("resumed"):
+        phrase = (
+            f"Cycle {run_id} repris après un redémarrage (interrompu à l'étape "
+            f"{summary.get('interrupted_at')}) : {summary.get('replayed', 0)} écriture(s) "
+            f"rejouée(s) depuis le point de reprise, {summary.get('created', 0)} créée(s), "
+            f"{summary.get('updated', 0)} mise(s) à jour, {summary.get('duplicates', 0)} "
+            f"doublon(s) évité(s), {summary.get('errors', 0)} erreur(s)."
+        )
+    elif not funnel.get("candidates") and not llm.get("calls"):
+        phrase += " Aucune nouveauté à évaluer : aucun appel au LLM."
     doubts = []
     if summary.get("security_events"):
         doubts.append(f"{summary['security_events']} contenu(s) mis en quarantaine")
@@ -344,20 +386,13 @@ def run_log(
         "statut": "echec" if failed else "succes",
         "resume": phrase[:2000],
         "doutes": "; ".join(doubts) or None,
-        "tokens_entree": None
-        if calls_logged
-        else (
-            (tokens.get("input") or 0)
-            + (tokens.get("cache_read") or 0)
-            + (tokens.get("cache_write") or 0)
-        )
-        or None,
-        "tokens_sortie": None if calls_logged else tokens.get("output") or None,
+        "tokens_entree": None,
+        "tokens_sortie": None,
         "modele": llm.get("model") or None,
         "extra": {
             "agent": AGENT,
             "bilan": summary,
-            "tokens_declares": "lignes appel_llm" if calls_logged else "ce résumé",
+            "tokens_declares": "lignes appel_llm",
         },
     }
 
