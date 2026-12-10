@@ -356,7 +356,15 @@ def run_log(run_id: str, summary: dict[str, Any], *, failed: str | None = None) 
             + (f", budget {budget:g} €" if isinstance(budget, int | float) else "")
             + ")."
         )
-    if not funnel.get("candidates") and not llm.get("calls"):
+    if summary.get("resumed"):
+        phrase = (
+            f"Cycle {run_id} repris après un redémarrage (interrompu à l'étape "
+            f"{summary.get('interrupted_at')}) : {summary.get('replayed', 0)} écriture(s) "
+            f"rejouée(s) depuis le point de reprise, {summary.get('created', 0)} créée(s), "
+            f"{summary.get('updated', 0)} mise(s) à jour, {summary.get('duplicates', 0)} "
+            f"doublon(s) évité(s), {summary.get('errors', 0)} erreur(s)."
+        )
+    elif not funnel.get("candidates") and not llm.get("calls"):
         phrase += " Aucune nouveauté à évaluer : aucun appel au LLM."
     doubts = []
     if summary.get("security_events"):

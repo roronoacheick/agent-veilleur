@@ -514,6 +514,12 @@ class ProfApiClient:
         for start in range(0, len(entries), LOG_BATCH):
             self._log_batch(entries[start : start + LOG_BATCH])
 
+    def record_llm_calls(self, run_id: str, calls: Sequence[LlmCall]) -> None:
+        """Appels LLM du cycle, envoyés dès la fin de l'étape (pas seulement en fin de cycle)."""
+        entries = [m.llm_call_log(run_id, call) for call in calls]
+        for start in range(0, len(entries), LOG_BATCH):
+            self._log_batch(entries[start : start + LOG_BATCH])
+
     def _log_batch(self, entries: list[dict[str, Any]]) -> None:
         """Un seul POST pour tout le lot : si une entrée est invalide, rien n'est enregistré."""
         if len(entries) == 1:

@@ -101,6 +101,7 @@ class RunReport:
     results: list[ScoredCandidate] = field(default_factory=list)
     llm: LlmStats | None = None
     charter: dict[str, object] | None = None
+    llm_calls_logged: int = 0  # appels LLM déjà envoyés aux logs de l'équipe
 
     @property
     def created(self) -> int:
@@ -256,7 +257,7 @@ class Pipeline:
         """Résumé du cycle dans les logs de l'équipe (pas en essai à blanc)."""
         if report.dry_run:
             return
-        calls = report.llm.call_log if report.llm else []
+        calls = report.llm.call_log[report.llm_calls_logged :] if report.llm else []
         try:
             self._api.record_run(report.run_id, report.summary(), failed=failed, llm_calls=calls)
         except ApiError as exc:
@@ -327,10 +328,25 @@ class Pipeline:
         # Évaluation LLM des meilleurs candidats seulement
         self._stage(report, "llm")
         validated = self._assess_with_llm(scored, report, now) if self._llm else scored
+        self._log_llm_calls(report)
         validated.sort(key=lambda s: s.score.total, reverse=True)
         report.funnel["validated"] = len(validated)
 
         self._write(validated, report, now, dry_run)
+
+    def _log_llm_calls(self, report: RunReport) -> None:
+        """Les appels LLM partent dès la fin de l'étape : un arrêt brutal ne les efface pas."""
+        record = getattr(self._api, "record_llm_calls", None)
+        if report.dry_run or report.llm is None or record is None:
+            return
+        calls = report.llm.call_log[report.llm_calls_logged :]
+        if not calls:
+            return
+        try:
+            record(report.run_id, calls)
+            report.llm_calls_logged += len(calls)
+        except ApiError as exc:
+            log.warning("appels LLM non journalisés, renvoyés en fin de cycle : %s", exc)
 
     def _stage(self, report: RunReport, stage: str) -> None:
         if self._state is not None:
@@ -696,8 +712,18 @@ class Pipeline:
                 "interrupted_at": run.stage,
                 "previous": run.summary or None,
                 "writes": self._state.write_counts(run.run_id),
+                "replayed": len(pending),
+                "created": counts["created"],
+                "updated": counts["updated"],
+                "duplicates": counts["duplicate"],
+                "errors": counts["error"],
             }
             self._state.finish_run(run.run_id, now, summary, "resumed")
+            try:  # le cycle interrompu finit lui aussi par un resume
+                self._api.set_cycle(run.run_id)
+                self._api.record_run(run.run_id, summary)
+            except ApiError as exc:
+                log.warning("résumé de la reprise non envoyé : %s", exc)
             result = ResumeResult(
                 run.run_id,
                 run.stage,

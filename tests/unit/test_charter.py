@@ -107,3 +107,41 @@ def test_a_cycle_sets_aside_what_breaks_the_budget_and_asks() -> None:
     assert all("séminaire" not in row["titre"] for row in prof.tables["opportunites"])
     [summary] = [e for e in prof.tables["logs"] if e["action"] == "resume"]
     assert "Charte v" in summary["resume"]
+
+
+def test_llm_calls_are_logged_before_any_write() -> None:
+    """Un arrêt brutal pendant l'écriture ne doit pas effacer la trace des tokens consommés."""
+    prof = FakeProf()
+    web = FakeWeb()
+    web.routes[FEED] = httpx.Response(
+        200, content=_rss(("L'OL gagne le derby", "Victoire 2-0 de l'Olympique Lyonnais."))
+    )
+    sources = SourcesFile.model_validate(
+        {"version": 1, "sources": [{"id": "foot", "name": "Foot", "kind": "rss", "url": FEED,
+                                    "themes": ["football"], "reliability": 0.9}]}
+    )  # fmt: skip
+    scorer = LlmScorer(FakeProvider(), pipeline_config().llm, AssessmentCache())
+    with _client(prof) as api:
+        Pipeline(
+            api,
+            sources,
+            pipeline_config(),
+            make_registry(make_fetcher(web)),
+            llm=scorer,
+            clock=lambda: NOW,
+        ).run_once()
+
+    actions = [e["action"] for e in prof.tables["logs"]]
+    assert actions.count("appel_llm") == 1  # envoyé une seule fois
+    assert actions.index("appel_llm") < actions.index("resume")
+    if "ecriture" in actions:
+        assert actions.index("appel_llm") < actions.index("ecriture")
+
+
+def test_a_resumed_cycle_ends_with_its_own_resume() -> None:
+    summary = {"resumed": True, "interrupted_at": "write", "replayed": 23, "created": 0,
+               "updated": 17, "duplicates": 6, "errors": 0}  # fmt: skip
+    log = m.run_log("a74877bcfea5", summary)
+    assert log["action"] == "resume"
+    assert "repris après un redémarrage" in log["resume"]
+    assert "23 écriture(s) rejouée(s)" in log["resume"]
