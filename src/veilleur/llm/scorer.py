@@ -68,7 +68,7 @@ class LlmScorer:
         return estimate_tokens(self.system.text)
 
     def assess(
-        self, items: list[LlmItem], now: datetime, stats: LlmStats
+        self, items: list[LlmItem], now: datetime, stats: LlmStats, budget: int | None = None
     ) -> tuple[dict[str, Assessment], set[str]]:
         """Renvoie les évaluations valides (par ``cache_key``) et les clés servies par le cache."""
         results: dict[str, Assessment] = {}
@@ -92,7 +92,8 @@ class LlmScorer:
             estimate = (
                 estimate_tokens(user) + self.system_tokens + _EST_OUTPUT_PER_ITEM * len(batch)
             )
-            if stats.usage.total + estimate > self.config.run_token_budget:
+            limit = self.config.run_token_budget if budget is None else budget
+            if stats.usage.total + estimate > min(limit, self.config.run_token_budget):
                 stats.budget_exhausted = True
                 stats.items_fallback += len(pending) - start
                 break

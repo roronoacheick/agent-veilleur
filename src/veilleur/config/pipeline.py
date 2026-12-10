@@ -98,6 +98,8 @@ class LlmConfig(_Cfg):
     max_output_tokens: int = Field(default=4000, ge=256, le=64000)
     max_excerpt_chars: int = Field(default=300, ge=50, le=2000)
     run_token_budget: int = Field(default=60000, ge=0)
+    window_token_budget: int = Field(default=300000, ge=0)  # 0 = pas de plafond glissant
+    window_hours: int = Field(default=12, ge=1, le=168)
     cache_ttl_hours: float = Field(default=168, gt=0)
     pricing_usd_per_mtok: dict[str, ModelPricing] = Field(default_factory=dict)
 

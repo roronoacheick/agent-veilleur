@@ -17,7 +17,7 @@ import uuid
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from pydantic import ValidationError
 
@@ -101,6 +101,7 @@ class RunReport:
     results: list[ScoredCandidate] = field(default_factory=list)
     llm: LlmStats | None = None
     charter: dict[str, object] | None = None
+    token_window: dict[str, object] | None = None
     llm_calls_logged: int = 0  # appels LLM déjà envoyés aux logs de l'équipe
 
     @property
@@ -134,6 +135,7 @@ class RunReport:
             "errors": len(self.errors),
             "llm": llm_summary(self.llm),
             "charte": self.charter,
+            "plafond_tokens": self.token_window,
         }
 
 
@@ -334,6 +336,26 @@ class Pipeline:
 
         self._write(validated, report, now, dry_run)
 
+    def _window_budget_left(self, report: RunReport, now: datetime) -> int | None:
+        """Plafond glissant (la nuit) : ce qui reste, d'après les logs de l'app."""
+        cfg = self._llm.config if self._llm else None
+        used_since = getattr(self._api, "tokens_used_since", None)
+        if cfg is None or not cfg.window_token_budget or used_since is None:
+            return None
+        try:
+            used = int(used_since(now - timedelta(hours=cfg.window_hours)))
+        except ApiError as exc:
+            log.warning("consommation de tokens illisible, plafond par cycle seul : %s", exc)
+            return None
+        left = max(0, cfg.window_token_budget - used)
+        report.token_window = {
+            "heures": cfg.window_hours,
+            "utilises": used,
+            "plafond": cfg.window_token_budget,
+            "restant": left,
+        }
+        return left
+
     def _log_llm_calls(self, report: RunReport) -> None:
         """Les appels LLM partent dès la fin de l'étape : un arrêt brutal ne les efface pas."""
         record = getattr(self._api, "record_llm_calls", None)
@@ -438,7 +460,8 @@ class Pipeline:
         report.llm.deferred = len(scored) - len(selected)
 
         items = {id(s): self._llm_item(s, cfg.max_excerpt_chars) for s in selected}
-        results, from_cache = self._llm.assess(list(items.values()), now, report.llm)
+        budget = self._window_budget_left(report, now)
+        results, from_cache = self._llm.assess(list(items.values()), now, report.llm, budget)
         for call in report.llm.call_log:
             self._journal.emit(
                 "llm_call",

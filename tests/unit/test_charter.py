@@ -145,3 +145,33 @@ def test_a_resumed_cycle_ends_with_its_own_resume() -> None:
     assert log["action"] == "resume"
     assert "repris après un redémarrage" in log["resume"]
     assert "23 écriture(s) rejouée(s)" in log["resume"]
+
+
+def test_night_token_cap_read_from_the_app_stops_llm_calls() -> None:
+    prof = FakeProf()
+    prof.tables["logs"].append(
+        {"id": 1, "action": "appel_llm", "tokens_entree": 290000, "tokens_sortie": 20000}
+    )
+    web = FakeWeb()
+    web.routes[FEED] = httpx.Response(
+        200, content=_rss(("L'OL gagne le derby", "Victoire 2-0 de l'Olympique Lyonnais."))
+    )
+    sources = SourcesFile.model_validate(
+        {"version": 1, "sources": [{"id": "foot", "name": "Foot", "kind": "rss", "url": FEED,
+                                    "themes": ["football"], "reliability": 0.9}]}
+    )  # fmt: skip
+    scorer = LlmScorer(FakeProvider(), pipeline_config().llm, AssessmentCache())
+    with _client(prof) as api:
+        report = Pipeline(
+            api,
+            sources,
+            pipeline_config(),
+            make_registry(make_fetcher(web)),
+            llm=scorer,
+            clock=lambda: NOW,
+        ).run_once()
+
+    assert report.llm.calls == 0
+    assert report.token_window["restant"] == 0
+    [summary] = [e for e in prof.tables["logs"] if e["action"] == "resume"]
+    assert "plafond de 300000 tokens sur 12 h atteint" in summary["doutes"]
