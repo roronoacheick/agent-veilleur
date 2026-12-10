@@ -344,7 +344,8 @@ def run_log(run_id: str, summary: dict[str, Any], *, failed: str | None = None) 
     phrase = (
         f"Cycle {run_id} : {funnel.get('collected', 0)} articles lus, "
         f"{funnel.get('candidates', 0)} candidats, {summary.get('created', 0)} opportunités "
-        f"créées, {summary.get('duplicates', 0)} doublons, {summary.get('questions', 0)} "
+        f"créées, {summary.get('updated', 0)} mises à jour, {summary.get('duplicates', 0)} "
+        f"doublons évités, {summary.get('questions', 0)} "
         f"question(s) posée(s)."
     )
     charter = summary.get("charte") or {}

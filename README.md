@@ -254,6 +254,12 @@ Jinja2, Tailwind, HTMX, Chart.js et SSE. Elle se met à jour en direct pendant l
   gardé dans l'app de l'équipe (log `curseur`), il survit donc à un redéploiement. Une nouveauté
   lance un cycle tout de suite ; une entrée modifiée met à jour ce que l'agent connaît, elle ne
   crée rien.
+- **Reprise sans doublon** (mode `prof`) : à chaque cycle, l'agent relit l'app avant d'écrire
+  (clés d'idempotence, entrées supprimées comprises), puis vérifie l'entrée juste avant de la
+  créer (filtre exact sur le titre). Si l'app ne répond pas après une écriture, il relit
+  plusieurs fois (2, 5 puis 10 s) avant de réessayer. Une entrée déjà présente est mise à jour
+  (log `mise_a_jour`) : seuls les champs de l'agent changent, jamais le statut choisi par
+  l'équipe, et une entrée supprimée par un humain n'est jamais recréée.
 - **Charte et profil** (mode `prof`) : à chaque cycle, l'agent relit `charte`, `profil` et `zones`
   dans l'app de référence, sans rien recopier dans le code. Le LLM les reçoit avec son prompt (la
   version de la charte entre dans la clé du cache). Un coût annoncé au-delà du budget du profil, ou

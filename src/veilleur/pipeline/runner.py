@@ -110,6 +110,10 @@ class RunReport:
     def duplicates(self) -> int:
         return sum(r.write_status == "duplicate" for r in self.results)
 
+    @property
+    def updated(self) -> int:
+        return sum(r.write_status == "updated" for r in self.results)
+
     def summary(self) -> dict[str, object]:
         """Résumé compact : journal de confiance, historique SQLite, dashboard."""
         duration = (
@@ -122,6 +126,7 @@ class RunReport:
             "rejections": dict(self.rejections),
             "created": self.created,
             "duplicates": self.duplicates,
+            "updated": self.updated,
             "questions": len(self.questions),
             "security_events": len(self.security_events),
             "denied_sources": len(self.denied_sources),
@@ -592,7 +597,7 @@ class Pipeline:
             for item in ready:
                 assert item.opportunity is not None
                 item.write_status = self._send_opportunity(report.run_id, item.opportunity, now)
-                if item.write_status in ("created", "duplicate"):
+                if item.write_status in ("created", "duplicate", "updated"):
                     self._settle(item, "written", report, now)
                 self._emit_opportunity(report.run_id, item, now)
                 if item.write_status == "error":

@@ -56,6 +56,18 @@ PAGE_SIZE = 200
 LOG_BATCH = 500  # la table logs accepte un tableau de 500 entrées au plus
 WATCHED = ("thematiques", "entites", "sources")
 CURSOR_ACTION = "curseur"
+# Relectures après une écriture sans réponse, avant de réessayer (secondes).
+WRITE_SETTLE_DELAYS = (2.0, 5.0, 10.0)
+# Champs calculés par l'agent, mis à jour si l'entrée existe déjà ; jamais statut ni dates.
+UPDATABLE_FIELDS = (
+    "resume",
+    "score",
+    "score_justification",
+    "sensibilite",
+    "sensibilite_raison",
+    "fiabilite",
+    "sources",
+)
 READ_ONLY = (
     "Le référentiel (thématiques, entités) est géré dans l'app de référence du prof : "
     "il est en lecture seule pour l'agent et son dashboard."
@@ -97,6 +109,9 @@ class _Api:
 
     def backoff(self, attempt: int) -> None:
         self._sleep(0.5 * 2**attempt)
+
+    def wait(self, seconds: float) -> None:
+        self._sleep(seconds)
 
     def close(self) -> None:
         if self._owns:
@@ -168,6 +183,13 @@ class _Api:
         body = self.check(self.request("POST", path, json=payload, retry_unsafe=retry_unsafe))
         if not isinstance(body, dict) or "id" not in body:
             raise ApiResponseError(f"accusé d'écriture invalide sur {path}")
+        return body
+
+    def patch(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:
+        """Modification partielle : rejouable sans risque (mêmes champs, même valeur)."""
+        body = self.check(self.request("PATCH", path, json=payload))
+        if not isinstance(body, dict):
+            raise ApiResponseError(f"réponse de modification invalide sur {path}")
         return body
 
     def post_batch(self, path: str, payload: list[dict[str, Any]]) -> list[int]:
@@ -323,8 +345,13 @@ class ProfApiClient:
     # ─── Écriture (idempotente) ───────────────────────────────────
 
     def set_cycle(self, run_id: str) -> None:
-        """Identifiant du cycle en cours, repris dans les logs envoyés à l'équipe."""
+        """Nouveau cycle : on oublie ce qu'on croyait savoir et on relit l'app avant d'écrire.
+
+        Rien d'important n'est gardé dans le conteneur : un autre agent, un humain ou un
+        redémarrage ont pu changer la base depuis le cycle précédent.
+        """
         self._cycle = run_id
+        self._known.clear()
 
     def _known_keys(self, path: str) -> dict[str, int]:
         if path not in self._known:
@@ -333,10 +360,39 @@ class ProfApiClient:
             self._known[path] = {m.key_of(r, kind): int(r["id"]) for r in rows}
         return self._known[path]
 
+    def _in_app(self, path: str, key: str, payload: dict[str, Any]) -> int | None:
+        """Recherche ciblée juste avant d'écrire (filtre exact sur le titre ou l'objet)."""
+        kind = path.strip("/")
+        field = "titre" if kind == "opportunites" else "objet"
+        if not payload.get(field):
+            return None
+        rows = self._eq.all(path, inclure_supprimes=1, **{field: payload[field]})
+        return next((int(r["id"]) for r in rows if m.key_of(r, kind) == key), None)
+
+    def _written_meanwhile(self, path: str, key: str, payload: dict[str, Any]) -> int | None:
+        """Après une écriture incertaine : le serveur a pu enregistrer sans répondre.
+
+        On relit plusieurs fois en lui laissant le temps (cette nuit, une relecture
+        immédiate a manqué une écriture tardive et créé un doublon).
+        """
+        for delay in WRITE_SETTLE_DELAYS:
+            self._eq.wait(delay)
+            found = self._in_app(path, key, payload)
+            if found is None:
+                self._known.pop(path, None)
+                found = self._known_keys(path).get(key)
+            if found is not None:
+                return found
+        return None
+
     def _create(self, path: str, key: str, payload: dict[str, Any]) -> WriteResult:
         known = self._known_keys(path)
         if key in known:
             return WriteResult(id=known[key], status="duplicate")
+        existing = self._in_app(path, key, payload)  # écrite depuis la lecture du cycle ?
+        if existing is not None:
+            known[key] = existing
+            return WriteResult(id=existing, status="duplicate")
         for attempt in range(self._eq.max_retries + 1):
             try:
                 body = self._eq.post(path, payload)
@@ -347,13 +403,45 @@ class ProfApiClient:
                 log.warning(
                     "écriture incertaine sur %s, relecture avant nouvel essai : %s", path, exc
                 )
-                self._eq.backoff(attempt)
-                self._known.pop(path, None)
-                written = self._known_keys(path).get(key)
+                written = self._written_meanwhile(path, key, payload)
                 if written is not None:
+                    known[key] = written
                     return WriteResult(id=written, status="created")
-        self._known_keys(path)[key] = int(body["id"])
+        known[key] = int(body["id"])
         return WriteResult(id=int(body["id"]), status="created")
+
+    def _update_if_changed(self, entry_id: int, payload: dict[str, Any]) -> WriteResult:
+        """L'entrée existe déjà : on met à jour ce que l'agent a calculé, sans la recréer.
+
+        Une entrée supprimée par un humain n'est jamais ressuscitée, et seuls les champs de
+        l'agent (score, résumé, sources…) sont touchés : jamais le statut choisi par l'équipe.
+        """
+        try:
+            current = self._eq.get(f"/opportunites/{entry_id}")
+        except ApiRequestError as exc:
+            if exc.status_code == 404:
+                return WriteResult(id=entry_id, status="duplicate")
+            raise
+        if current.get("deleted_at"):
+            return WriteResult(id=entry_id, status="duplicate")
+        changes = {
+            f: payload[f] for f in UPDATABLE_FIELDS if f in payload and current.get(f) != payload[f]
+        }
+        if not changes:
+            return WriteResult(id=entry_id, status="duplicate")
+        self._eq.patch(f"/opportunites/{entry_id}", changes)
+        self._log(
+            m.write_log(
+                self._cycle,
+                "mise_a_jour",
+                f"opportunites/{entry_id}",
+                "Déjà dans l'app : mise à jour au lieu d'un doublon ("
+                + ", ".join(sorted(changes))
+                + ").",
+                payload.get("sources") or [],
+            )
+        )
+        return WriteResult(id=entry_id, status="updated")
 
     def _log(self, payload: dict[str, Any]) -> None:
         """Un log perdu ne doit jamais faire échouer l'écriture qu'il décrit.
@@ -369,6 +457,8 @@ class ProfApiClient:
     def create_opportunity(self, opportunity: OpportunityCreate) -> WriteResult:
         payload = m.opportunity_to_prof(OpportunityCreate.model_validate(opportunity.model_dump()))
         result = self._create("/opportunites", opportunity.idempotency_key, payload)
+        if result.status == "duplicate":
+            return self._update_if_changed(result.id, payload)
         if result.created:
             self._log(
                 m.write_log(

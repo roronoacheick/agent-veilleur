@@ -47,7 +47,7 @@ _RETRYABLE_STATUS = {429, 500, 502, 503, 504}
 @dataclass(frozen=True, slots=True)
 class WriteResult:
     id: int
-    status: Literal["created", "duplicate"]
+    status: Literal["created", "duplicate", "updated"]
 
     @property
     def created(self) -> bool:
