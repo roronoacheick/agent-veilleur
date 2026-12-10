@@ -38,6 +38,12 @@ dedup:
 prefilter:
   min_entity_matches: 1           # un candidat doit citer au moins une entité suivie
   max_ambiguity_questions: 3      # nom ambigu (alias partagé) → question, au plus 3 par cycle
+  # Charte (lue dans l'app de référence) : budget dépassé ou offre trop belle → question, au
+  # plus 3 par cycle ; l'article est mis de côté en attendant la réponse.
+  max_charter_questions: 3
+  too_good_keywords: [places offertes, places gratuites, invitation vip, invitations vip,
+                      jeu concours, gagnez des places, gagnez un, partenariat offert,
+                      devenez partenaire officiel, 100 % gratuit, 100% gratuit]
 
 scoring:
   weights: {relevance: 0.35, freshness: 0.25, virality: 0.20, reliability: 0.20}
@@ -76,6 +82,9 @@ classification:
       keywords: [violence, agression, agresse, bagarre, attaque, assault, hooligan]
     - reason: discrimination
       keywords: [racisme, raciste, homophob, antisemit, discrimination, racist]
+    - reason: polémique politique
+      keywords: [polemique politique, ministre, gouvernement$, depute, senateur, parti politique,
+                 campagne electorale]
     - reason: affaire judiciaire
       keywords: [garde a vue, condamne, proces, mis en examen, plainte, arrested, charged]
     - reason: problème de santé

@@ -34,6 +34,7 @@ from veilleur.api_client import prof_mapping as m
 from veilleur.api_client.client import WriteResult
 from veilleur.api_client.errors import ApiRequestError, ApiResponseError, ApiUnavailableError
 from veilleur.config.settings import Settings
+from veilleur.domain.charter import Charter
 from veilleur.domain.models import (
     Entity,
     EntityCreate,
@@ -264,6 +265,12 @@ class ProfApiClient:
     def list_themes(self, *, active_only: bool = True) -> list[Theme]:
         themes = [m.theme_from_prof(t) for t in self._ref.all("/thematiques")]
         return [t for t in themes if t.active or not active_only]
+
+    def load_charter(self) -> Charter:
+        """Charte, profil et zones : relus à chaque cycle, jamais recopiés dans le code."""
+        return m.charter_from_prof(
+            self._ref.all("/charte"), self._ref.all("/profil"), self._ref.all("/zones")
+        )
 
     def list_entities(
         self, theme_id: int | None = None, *, active_only: bool = True

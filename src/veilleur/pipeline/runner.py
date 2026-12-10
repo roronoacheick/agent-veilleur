@@ -26,6 +26,7 @@ from veilleur.collectors import CollectContext, CollectorRegistry
 from veilleur.config.pipeline import PipelineConfig
 from veilleur.config.sources import SourcesFile
 from veilleur.domain.articles import Article, Candidate, Cluster, RawItem, Rejection
+from veilleur.domain.charter import Charter, CharterDoubt, CharterGuard
 from veilleur.domain.keys import idempotency_key
 from veilleur.domain.matching import Ambiguity, AmbiguityDetector
 from veilleur.domain.models import (
@@ -99,6 +100,7 @@ class RunReport:
     questions: list[QuestionCreate] = field(default_factory=list)
     results: list[ScoredCandidate] = field(default_factory=list)
     llm: LlmStats | None = None
+    charter: dict[str, object] | None = None
 
     @property
     def created(self) -> int:
@@ -125,6 +127,7 @@ class RunReport:
             "denied_sources": len(self.denied_sources),
             "errors": len(self.errors),
             "llm": llm_summary(self.llm),
+            "charte": self.charter,
         }
 
 
@@ -258,6 +261,7 @@ class Pipeline:
         themes = self._api.list_themes()
         entities = {t.id: self._api.list_entities(t.id) for t in themes}
         ctx = CollectContext(themes=themes, entities_by_theme=entities, now=now)
+        guard = self._apply_charter(report)
         self._ask_about_uncovered_themes(ctx, report, now)
         self._ask_about_missing_facts(ctx, report, now)
 
@@ -283,6 +287,7 @@ class Pipeline:
         matcher = EntityMatcher(themes, entities)
         detector = AmbiguityDetector(self._api.list_entities(active_only=False))
         asked: set[str] = set()
+        charter_asked: set[str] = set()
         candidates = []
         for cluster in clusters:
             candidate = matcher.to_candidate(cluster, self._config.prefilter.min_entity_matches)
@@ -294,6 +299,10 @@ class Pipeline:
                 report.rejections["prefilter: aucune entité suivie citée"] += 1
             elif self._already_settled(candidate, now):
                 report.rejections["historique: déjà traité lors d'un run précédent"] += 1
+            elif guard is not None and self._ask_about_charter(
+                cluster, guard, charter_asked, report, now
+            ):
+                report.rejections["charte: hors budget ou trop belle, mise de côté (question)"] += 1
             else:
                 candidates.append(candidate)
         report.funnel["candidates"] = len(candidates)
@@ -734,6 +743,46 @@ class Pipeline:
             self._state.settle(key, rep.canonical_url, "question", now)
         return True
 
+    def _apply_charter(self, report: RunReport) -> CharterGuard | None:
+        """Relit la charte et le profil dans l'app de référence ; le LLM les reçoit aussi."""
+        if not isinstance(self._api, ProfApiClient):
+            return None
+        try:
+            charter: Charter = self._api.load_charter()
+        except ApiError as exc:
+            report.errors.append(f"charte illisible, cycle sans elle : {exc}")
+            return None
+        report.charter = charter.summary()
+        if self._llm is not None:
+            self._llm.use_charter(charter)
+        return CharterGuard(charter, self._config.prefilter.too_good_keywords)
+
+    def _ask_about_charter(
+        self,
+        cluster: Cluster,
+        guard: CharterGuard,
+        asked: set[str],
+        report: RunReport,
+        now: datetime,
+    ) -> bool:
+        """L'agent ne tranche pas seul : budget dépassé ou offre trop belle → question."""
+        doubt = guard.check(cluster.text)
+        if doubt is None:
+            return False
+        rep = cluster.representative
+        key = idempotency_key("charter", doubt.kind, rep.canonical_url)
+        if self._state is not None and self._state.settled_outcome(
+            key, now, self._config.state.seen_retention_days
+        ):
+            return True
+        if len(asked) >= self._config.prefilter.max_charter_questions:
+            return True  # mis de côté quand même : la question viendra au cycle suivant
+        report.questions.append(_charter_question(doubt, cluster, key, now))
+        asked.add(key)
+        if self._state is not None and not report.dry_run:
+            self._state.settle(key, rep.canonical_url, "question", now)
+        return True
+
     def _ask_about_uncovered_themes(
         self, ctx: CollectContext, report: RunReport, now: datetime
     ) -> None:
@@ -798,6 +847,35 @@ class Pipeline:
                 )
                 if self._state is not None and not report.dry_run:
                     self._state.settle(key, f"entites/{entity.id}", "question", now)
+
+
+def _charter_question(
+    doubt: CharterDoubt, cluster: Cluster, key: str, now: datetime
+) -> QuestionCreate:
+    rep = cluster.representative
+    question = (
+        f"« {truncate(rep.title, 120)} » : {doubt.detail}. On la propose quand même ?"
+        if doubt.kind == "budget"
+        else f"« {truncate(rep.title, 120)} » : {doubt.detail}. Elle est fiable ?"
+    )
+    return QuestionCreate(
+        idempotency_key=key,
+        theme_id=None,
+        reason=(
+            QuestionReason.MISSING_INFO
+            if doubt.kind == "budget"
+            else QuestionReason.UNVERIFIED_SOURCE
+        ),
+        question=question[:500],
+        context=(
+            f"Charte et profil lus dans l'app de référence. Article : {rep.title} — "
+            f"{rep.publisher}. L'agent ne tranche pas seul : opportunité mise de côté en "
+            "attendant la réponse ; le reste du cycle continue."
+        ),
+        source_urls=[a.url for a in cluster.articles][:20],
+        subject=rep.canonical_url[:300],
+        created_at=now,
+    )
 
 
 def build_opportunity(item: ScoredCandidate, now: datetime) -> OpportunityCreate:

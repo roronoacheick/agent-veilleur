@@ -58,6 +58,20 @@ class FakeProf:
             {"id": 13, "thematique_id": 1, "type": "club", "nom": "Olympique de Valmont",
              "alias": ["OV"], "ville": "Valmont", "active": False},
         ]  # fmt: skip
+        self.charte = [
+            {"id": 1, "rubrique": "ton", "titre": "Ton", "contenu": "Complice.", "reseau": None},
+            {"id": 5, "rubrique": "interdits", "titre": "Interdits",
+             "contenu": "Pas de rebond sur un drame.", "reseau": None},
+        ]  # fmt: skip
+        self.profil = [
+            {"id": 4, "rubrique": "budget", "titre": "Budget maximal par événement",
+             "contenu": "Au-delà, validation des deux cofondatrices.", "valeur": 150},
+        ]  # fmt: skip
+        self.zones = [
+            {"id": 4, "nom": "Lyon", "type": "ville", "priorite": 2, "active": True},
+            {"id": 1, "nom": "Paris", "type": "ville", "priorite": 1, "active": True},
+            {"id": 9, "nom": "Valmont", "type": "ville", "priorite": 1, "active": False},
+        ]
         self.tables: dict[str, list[dict[str, Any]]] = {
             "opportunites": [],
             "questions": [],
@@ -73,7 +87,14 @@ class FakeProf:
             return httpx.Response(403, text="<html>403 Forbidden</html>")
         if request.method != "GET":
             return httpx.Response(403, json={"erreur": {"code": "lecture_seule", "message": "x"}})
-        rows = {"thematiques": self.themes, "entites": self.entities, "sources": []}
+        rows = {
+            "thematiques": self.themes,
+            "entites": self.entities,
+            "sources": [],
+            "charte": self.charte,
+            "profil": self.profil,
+            "zones": self.zones,
+        }
         return self._page(rows[_name(request)], request)
 
     def equipe(self, request: httpx.Request) -> httpx.Response:

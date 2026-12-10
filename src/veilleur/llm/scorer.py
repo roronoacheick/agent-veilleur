@@ -14,6 +14,7 @@ from datetime import UTC, datetime
 from pydantic import ValidationError
 
 from veilleur.config.pipeline import LlmConfig
+from veilleur.domain.charter import Charter
 from veilleur.llm.cache import AssessmentCache
 from veilleur.llm.prompts import SystemPrompt, estimate_tokens, load_system_prompt, render_batch
 from veilleur.llm.providers import LlmError, LlmProvider
@@ -42,6 +43,17 @@ class LlmScorer:
         self.config = config
         self.cache = cache
         self.system = system_prompt or load_system_prompt(config.prompt_version)
+        self._base = self.system
+
+    def use_charter(self, charter: Charter | None) -> None:
+        """Ajoute la charte lue dans l'app au prompt système ; sa version entre dans le cache."""
+        if charter is None:
+            self.system = self._base
+            return
+        self.system = SystemPrompt(
+            f"{self._base.version}+charte-{charter.fingerprint}",
+            f"{self._base.text}\n\n{charter.prompt_section()}",
+        )
 
     def new_stats(self) -> LlmStats:
         return LlmStats(

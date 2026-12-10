@@ -254,6 +254,12 @@ Jinja2, Tailwind, HTMX, Chart.js et SSE. Elle se met à jour en direct pendant l
   gardé dans l'app de l'équipe (log `curseur`), il survit donc à un redéploiement. Une nouveauté
   lance un cycle tout de suite ; une entrée modifiée met à jour ce que l'agent connaît, elle ne
   crée rien.
+- **Charte et profil** (mode `prof`) : à chaque cycle, l'agent relit `charte`, `profil` et `zones`
+  dans l'app de référence, sans rien recopier dans le code. Le LLM les reçoit avec son prompt (la
+  version de la charte entre dans la clé du cache). Un coût annoncé au-delà du budget du profil, ou
+  une offre trop belle (`prefilter.too_good_keywords`), n'est pas tranché seul : l'article est mis
+  de côté et une question est posée. Le résumé du cycle dit quelle version de la charte a été lue
+  et, quand il n'y a rien de nouveau, qu'aucun appel au LLM n'a été fait.
 - **Logs de confiance** : chaque décision est écrite en JSON dans `data/logs/trust-AAAA-MM-JJ.jsonl`.
   On y trouve les sources lues ou refusées, les articles mis en quarantaine, les tokens et le coût
   du LLM, et chaque opportunité avec son score justifié, ses sources et son flag sensible. On y
