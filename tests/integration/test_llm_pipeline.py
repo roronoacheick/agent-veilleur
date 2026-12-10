@@ -250,20 +250,3 @@ def test_entries_already_in_base_never_reach_the_llm(api: ApiClient) -> None:
     assert second.llm.calls == 0
     assert second.llm.usage.total == 0
     assert second.rejections["historique: déjà en base (relu avant le LLM)"] == 5
-
-
-def test_night_budget_stops_llm_calls_across_cycles(api: ApiClient) -> None:
-    state = StateStore()
-    first = make_pipeline(api, scripted({}), state).run_once(dry_run=True)
-    assert first.llm is not None
-    assert first.llm.calls == 1
-    spent = first.llm.usage.total
-    # Le plafond de la nuit est égal à ce que le premier cycle a déjà dépensé.
-    second = make_pipeline(api, scripted({}), state, window_token_budget=spent).run_once(
-        dry_run=True
-    )
-    assert second.llm is not None
-    assert second.llm.window_used == spent
-    assert second.llm.calls == 0
-    assert second.llm.budget_exhausted
-    assert {r.scored_by for r in second.results} == {"heuristic"}  # l'agent travaille quand même

@@ -146,19 +146,6 @@ class StateStore:
             ),
         )
 
-    def tokens_since(self, since: datetime) -> int:
-        """Tokens LLM déclarés par les cycles commencés depuis ``since`` (plafond de la nuit).
-
-        Les essais à blanc comptent : ils paient le LLM comme les autres. Les cycles en échec
-        aussi, leur résumé est gardé.
-        """
-        rows = self._exec(
-            "SELECT COALESCE(SUM(json_extract(summary, '$.llm.tokens.total')), 0) "
-            "FROM runs WHERE started_at >= ?",
-            (_iso(since),),
-        )
-        return int(rows[0][0] or 0)
-
     def interrupted_runs(self) -> list[RunRecord]:
         """Runs restés « en cours » (crash, arrêt brutal) ou en échec avec écritures en attente."""
         rows = self._exec(

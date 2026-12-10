@@ -101,6 +101,7 @@ class RunReport:
     results: list[ScoredCandidate] = field(default_factory=list)
     llm: LlmStats | None = None
     charter: dict[str, object] | None = None
+    token_window: dict[str, object] | None = None
     llm_calls_logged: int = 0  # appels LLM déjà envoyés aux logs de l'équipe
 
     @property
@@ -134,6 +135,7 @@ class RunReport:
             "errors": len(self.errors),
             "llm": llm_summary(self.llm),
             "charte": self.charter,
+            "plafond_tokens": self.token_window,
         }
 
 
@@ -163,8 +165,6 @@ def llm_summary(stats: LlmStats | None) -> dict[str, object] | None:
         "items_invalid": stats.items_invalid,
         "deferred": stats.deferred,
         "budget_exhausted": stats.budget_exhausted,
-        "window_budget": stats.window_budget,
-        "window_used": stats.window_used,
         "failures": list(stats.failures),
         "tokens": {
             "input": stats.usage.input_tokens,
@@ -342,6 +342,36 @@ class Pipeline:
         report.funnel["validated"] = len(validated)
 
         self._write(validated, report, now, dry_run)
+
+    def _window_budget_left(self, report: RunReport, now: datetime) -> int | None:
+        """Plafond glissant (la nuit) : ce qui reste, d'après les logs de l'app."""
+        cfg = self._llm.config if self._llm else None
+        used_since = getattr(self._api, "tokens_used_since", None)
+        if cfg is None or not cfg.window_token_budget or used_since is None:
+            return None
+        try:
+            used = int(used_since(now - timedelta(hours=cfg.window_hours)))
+        except ApiError as exc:
+            log.warning("consommation de tokens illisible, plafond par cycle seul : %s", exc)
+            return None
+        left = max(0, cfg.window_token_budget - used)
+        report.token_window = {
+            "heures": cfg.window_hours,
+            "utilises": used,
+            "plafond": cfg.window_token_budget,
+            "restant": left,
+        }
+        if not left:
+            self._journal.emit(
+                "llm_window_budget_exhausted", run_id=report.run_id, **report.token_window
+            )
+            log.warning(
+                "plafond de la nuit atteint (%s/%s tokens sur %s h) : pas d'appel LLM",
+                used,
+                cfg.window_token_budget,
+                cfg.window_hours,
+            )
+        return left
 
     def _log_llm_calls(self, report: RunReport) -> None:
         """Les appels LLM partent dès la fin de l'étape : un arrêt brutal ne les efface pas."""
@@ -536,38 +566,6 @@ class Pipeline:
                 continue
             validated.append(s)
         return validated
-
-    def _window_budget_left(self, report: RunReport, now: datetime) -> int | None:
-        """Tokens encore permis par le plafond de la nuit (fenêtre glissante), ou None.
-
-        Plafond atteint : ce cycle n'appelle plus le LLM (repli heuristique), le dit dans
-        le journal et dans son résumé, puis l'agent attend le cycle suivant.
-        """
-        assert self._llm is not None
-        assert report.llm is not None
-        cfg = self._llm.config
-        if not cfg.window_token_budget or self._state is None:
-            return None
-        since = now - timedelta(hours=cfg.budget_window_hours)
-        used = self._state.tokens_since(since)
-        left = cfg.window_token_budget - used
-        report.llm.window_used = used
-        report.llm.window_budget = cfg.window_token_budget
-        if left <= 0:
-            self._journal.emit(
-                "llm_window_budget_exhausted",
-                run_id=report.run_id,
-                used=used,
-                budget=cfg.window_token_budget,
-                window_hours=cfg.budget_window_hours,
-            )
-            log.warning(
-                "plafond de la nuit atteint (%s/%s tokens sur %s h) : pas d'appel LLM",
-                used,
-                cfg.window_token_budget,
-                cfg.budget_window_hours,
-            )
-        return left
 
     def _emit_security(self, report: RunReport, event: SecurityEvent) -> None:
         self._journal.emit(

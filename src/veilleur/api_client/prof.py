@@ -552,6 +552,11 @@ class ProfApiClient:
         for start in range(0, len(entries), LOG_BATCH):
             self._send_logs(entries[start : start + LOG_BATCH])
 
+    def tokens_used_since(self, since: datetime) -> int:
+        """Tokens consommés depuis ``since``, relus dans les logs ``appel_llm`` de l'app."""
+        rows = self._eq.all("/logs", action="appel_llm", since=since.isoformat())
+        return sum((r.get("tokens_entree") or 0) + (r.get("tokens_sortie") or 0) for r in rows)
+
     def record_llm_calls(self, run_id: str, calls: Sequence[LlmCall]) -> None:
         """Appels LLM du cycle, envoyés dès la fin de l'étape (pas seulement en fin de cycle).
 

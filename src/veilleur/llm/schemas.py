@@ -226,8 +226,6 @@ class LlmStats:
     deferred: int = 0
     failures: list[str] = field(default_factory=list)
     budget_exhausted: bool = False
-    window_budget: int = 0  # plafond de la nuit (0 = aucun)
-    window_used: int = 0  # tokens déjà dépensés dans la fenêtre avant ce cycle
     usage: Usage = field(default_factory=Usage)
     cost_usd: float = 0.0
     naive_input_tokens: int = 0  # estimation si chaque article brut était envoyé seul

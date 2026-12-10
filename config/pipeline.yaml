@@ -101,10 +101,10 @@ llm:
   max_output_tokens: 4000
   max_excerpt_chars: 300           # extrait envoyé au modèle, jamais l'article complet
   run_token_budget: 20000          # plafond par cycle ; au-delà : repli heuristique, journalisé
-  # Plafond de la nuit : somme des cycles sur une fenêtre glissante (data/state.sqlite3).
-  # Atteint : plus aucun appel LLM, le cycle le journalise et l'agent attend le suivant.
-  window_token_budget: 150000
-  budget_window_hours: 24
+  # Plafond pour la nuit : tokens consommés sur les 12 dernières heures, relus dans les logs
+  # de l'app (appel_llm). Au-delà, plus d'appel au LLM : repli heuristique, dit dans le resume.
+  window_token_budget: 300000
+  window_hours: 12
   max_batch_retries: 1             # un lot mal formé (JSON hors schéma) n'est réessayé qu'une fois
   cache_ttl_hours: 168             # un article déjà évalué n'est jamais renvoyé au modèle
   # Tarifs publics en USD par million de tokens (à vérifier avant toute budgétisation).

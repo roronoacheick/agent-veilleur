@@ -373,6 +373,12 @@ def run_log(run_id: str, summary: dict[str, Any], *, failed: str | None = None) 
     doubts = []
     if summary.get("security_events"):
         doubts.append(f"{summary['security_events']} contenu(s) mis en quarantaine")
+    window = summary.get("plafond_tokens") or {}
+    if window and not window.get("restant"):
+        doubts.append(
+            f"plafond de {window.get('plafond')} tokens sur {window.get('heures')} h atteint : "
+            "LLM non appelé, repli heuristique"
+        )
     if llm.get("deferred"):
         doubts.append(f"{llm['deferred']} candidat(s) reportés (quota LLM du cycle)")
     if summary.get("errors"):
