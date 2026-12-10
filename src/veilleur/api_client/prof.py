@@ -34,6 +34,7 @@ from veilleur.api_client import prof_mapping as m
 from veilleur.api_client.client import WriteResult
 from veilleur.api_client.errors import ApiRequestError, ApiResponseError, ApiUnavailableError
 from veilleur.config.settings import Settings
+from veilleur.domain.answers import Answers, answer_date, answer_url, answer_verdict
 from veilleur.domain.charter import Charter
 from veilleur.domain.models import (
     Entity,
@@ -235,6 +236,7 @@ class ProfApiClient:
         *,
         entity_facts: dict[str, dict[str, Any]] | None = None,
     ) -> None:
+        self._answered_facts: dict[int, dict[str, str]] = {}
         self._ref = reference
         self._eq = equipe
         self._facts = entity_facts or {}
@@ -298,7 +300,9 @@ class ProfApiClient:
         self, theme_id: int | None = None, *, active_only: bool = True
     ) -> list[Entity]:
         rows = self._ref.all("/entites", thematique_id=theme_id)
-        entities = [m.entity_from_prof(e, self._facts) for e in rows]
+        entities = [
+            m.entity_from_prof(e, self._facts, self._answered_facts.get(e["id"])) for e in rows
+        ]
         return [
             e
             for e in entities
@@ -315,6 +319,83 @@ class ProfApiClient:
             since=since.isoformat() if since else None,
         )
         return [o for o in map(m.opportunity_from_prof, rows) if o is not None]
+
+    def read_answers(self) -> Answers:
+        """Relit les questions auxquelles un humain a répondu et applique les réponses.
+
+        Une réponse neuve (statut « repondue ») est appliquée puis la question est close, avec
+        un log ``reponse_appliquee`` ; les questions closes sont relues à chaque cycle, car
+        rien n'est gardé dans le conteneur. Une réponse inutilisable rouvre la question.
+        """
+        answers = Answers()
+        for row in self._eq.all("/questions"):
+            text = (row.get("reponse") or "").strip()
+            subject = row.get("objet") or ""
+            if not text or row.get("statut") not in ("repondue", "close"):
+                continue
+            fresh = row.get("statut") == "repondue"
+            if subject.startswith("entites/") and "fondation" in (row.get("question") or ""):
+                when, url = answer_date(text), answer_url(text)
+                if when is None or url is None:
+                    if fresh:
+                        self._reopen(
+                            row, "il faut une date exacte ET un lien https:// qui la prouve"
+                        )
+                    continue
+                entity_id = int(subject.split("/", 1)[1])
+                answers.facts[entity_id] = {"founded": when.isoformat(), "source_url": url}
+                detail = f"date de fondation {when.isoformat()} retenue (source : {url})"
+            elif subject.startswith("https://"):
+                verdict = answer_verdict(text)
+                if verdict is None:
+                    if fresh:
+                        self._reopen(row, "répondez « oui » (on garde) ou « non » (on écarte)")
+                    continue
+                (answers.approved if verdict else answers.refused).add(subject)
+                detail = "article gardé" if verdict else "article écarté"
+            else:
+                detail = "réponse lue (aucune action automatique pour ce type de question)"
+            if fresh:
+                self._close_answered(row, detail)
+                answers.applied += 1
+        return answers
+
+    def _close_answered(self, row: dict[str, Any], detail: str) -> None:
+        self._eq.patch(f"/questions/{row['id']}", {"statut": "close"})
+        self._log(
+            m.write_log(
+                self._cycle,
+                "reponse_appliquee",
+                f"questions/{row['id']}",
+                f"Réponse humaine appliquée à ce cycle : {detail}. Question close.",
+                [],
+            )
+        )
+
+    def _reopen(self, row: dict[str, Any], missing: str) -> None:
+        """Réponse inutilisable : l'agent n'invente pas, il redemande ce qui manque."""
+        context = (row.get("contexte") or "").split(" ⟶ Réponse reçue")[0]
+        self._eq.patch(
+            f"/questions/{row['id']}",
+            {
+                "statut": "ouverte",
+                "contexte": f"{context} ⟶ Réponse reçue (« {row.get('reponse')} ») mais "
+                f"inutilisable : {missing}."[:3000],
+            },
+        )
+        self._log(
+            m.write_log(
+                self._cycle,
+                "question",
+                f"questions/{row['id']}",
+                f"Réponse inutilisable, question rouverte : {missing}.",
+                [],
+            )
+        )
+
+    def use_answers(self, answers: Answers) -> None:
+        """Faits issus des réponses, ajoutés aux entités lues pendant ce cycle."""
+        self._answered_facts = dict(answers.facts)
 
     def list_questions(self, status: str | None = None) -> list[Question]:
         questions = [q for q in map(m.question_from_prof, self._eq.all("/questions")) if q]

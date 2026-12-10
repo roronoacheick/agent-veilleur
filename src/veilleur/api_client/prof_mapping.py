@@ -96,12 +96,17 @@ def theme_from_prof(data: dict[str, Any]) -> Theme:
     )
 
 
-def entity_from_prof(data: dict[str, Any], facts: dict[str, dict[str, Any]]) -> Entity:
-    """Entité du référentiel + faits vérifiés locaux (date de fondation et sa source)."""
+def entity_from_prof(
+    data: dict[str, Any],
+    facts: dict[str, dict[str, Any]],
+    answered: dict[str, str] | None = None,
+) -> Entity:
+    """Entité du référentiel + faits vérifiés (fichier local, puis réponses humaines)."""
     metadata: dict[str, Any] = {}
     if data.get("url_officielle"):
         metadata["url_officielle"] = data["url_officielle"]
     metadata.update(facts.get(data["nom"], {}))
+    metadata.update(answered or {})
     return Entity(
         id=data["id"],
         theme_id=data["thematique_id"],
@@ -356,6 +361,8 @@ def run_log(run_id: str, summary: dict[str, Any], *, failed: str | None = None) 
             + (f", budget {budget:g} €" if isinstance(budget, int | float) else "")
             + ")."
         )
+    if summary.get("reponses_appliquees"):
+        phrase += f" {summary['reponses_appliquees']} réponse(s) humaine(s) appliquée(s)."
     if summary.get("resumed"):
         phrase = (
             f"Cycle {run_id} repris après un redémarrage (interrompu à l'étape "

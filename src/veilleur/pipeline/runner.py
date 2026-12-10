@@ -25,6 +25,7 @@ from veilleur.api_client import ApiError, OpportunityStore, ProfApiClient
 from veilleur.collectors import CollectContext, CollectorRegistry
 from veilleur.config.pipeline import PipelineConfig
 from veilleur.config.sources import SourcesFile
+from veilleur.domain.answers import Answers
 from veilleur.domain.articles import Article, Candidate, Cluster, RawItem, Rejection
 from veilleur.domain.charter import Charter, CharterDoubt, CharterGuard
 from veilleur.domain.keys import idempotency_key
@@ -102,6 +103,7 @@ class RunReport:
     llm: LlmStats | None = None
     charter: dict[str, object] | None = None
     token_window: dict[str, object] | None = None
+    answers_applied: int = 0
     llm_calls_logged: int = 0  # appels LLM déjà envoyés aux logs de l'équipe
 
     @property
@@ -136,6 +138,7 @@ class RunReport:
             "llm": llm_summary(self.llm),
             "charte": self.charter,
             "plafond_tokens": self.token_window,
+            "reponses_appliquees": self.answers_applied,
         }
 
 
@@ -266,6 +269,7 @@ class Pipeline:
             log.warning("résumé du cycle non envoyé : %s", exc)
 
     def _run(self, report: RunReport, now: datetime, dry_run: bool) -> None:
+        answers = self._read_answers(report)
         themes = self._api.list_themes()
         entities = {t.id: self._api.list_entities(t.id) for t in themes}
         ctx = CollectContext(themes=themes, entities_by_theme=entities, now=now)
@@ -307,8 +311,12 @@ class Pipeline:
                 report.rejections["prefilter: aucune entité suivie citée"] += 1
             elif self._already_settled(candidate, now):
                 report.rejections["historique: déjà traité lors d'un run précédent"] += 1
-            elif guard is not None and self._ask_about_charter(
-                cluster, guard, charter_asked, report, now
+            elif cluster.representative.canonical_url in answers.refused:
+                report.rejections["réponse humaine: article écarté"] += 1
+            elif (
+                guard is not None
+                and cluster.representative.canonical_url not in answers.approved
+                and self._ask_about_charter(cluster, guard, charter_asked, report, now)
             ):
                 report.rejections["charte: hors budget ou trop belle, mise de côté (question)"] += 1
             else:
@@ -796,6 +804,19 @@ class Pipeline:
         if self._state is not None and not report.dry_run:
             self._state.settle(key, rep.canonical_url, "question", now)
         return True
+
+    def _read_answers(self, report: RunReport) -> Answers:
+        """Réponses humaines relues dans l'app ; appliquées dès ce cycle (pas en essai)."""
+        if not isinstance(self._api, ProfApiClient) or report.dry_run:
+            return Answers()
+        try:
+            answers = self._api.read_answers()
+        except ApiError as exc:
+            report.errors.append(f"réponses aux questions illisibles : {exc}")
+            return Answers()
+        self._api.use_answers(answers)
+        report.answers_applied = answers.applied
+        return answers
 
     def _apply_charter(self, report: RunReport) -> CharterGuard | None:
         """Relit la charte et le profil dans l'app de référence ; le LLM les reçoit aussi."""
