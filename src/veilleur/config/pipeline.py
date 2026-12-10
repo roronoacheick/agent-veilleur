@@ -96,6 +96,10 @@ class LlmConfig(_Cfg):
     max_output_tokens: int = Field(default=4000, ge=256, le=64000)
     max_excerpt_chars: int = Field(default=300, ge=50, le=2000)
     run_token_budget: int = Field(default=60000, ge=0)
+    # Plafond de la nuit : tokens permis sur une fenêtre glissante (somme des cycles).
+    window_token_budget: int = Field(default=0, ge=0)  # 0 = pas de plafond
+    budget_window_hours: float = Field(default=24, gt=0, le=168)
+    max_batch_retries: int = Field(default=1, ge=0, le=2)  # nouvel essai d'un lot mal formé
     cache_ttl_hours: float = Field(default=168, gt=0)
     pricing_usd_per_mtok: dict[str, ModelPricing] = Field(default_factory=dict)
 

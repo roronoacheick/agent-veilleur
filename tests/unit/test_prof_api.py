@@ -416,6 +416,26 @@ def test_each_llm_call_is_declared_in_one_batch_at_end_of_cycle(prof: FakeProf) 
     assert summary["action"] == "resume"
 
 
+def test_tokens_of_a_cycle_are_declared_once_in_the_logs_table(prof: FakeProf) -> None:
+    # Le résumé ne redéclare pas les tokens des lignes appel_llm : la somme reste juste.
+    summary = {"llm": {"model": "openai/gpt-oss-20b", "tokens": {"input": 800, "output": 600}}}
+    with _client(prof) as api:
+        api.record_run("c-004", summary, llm_calls=[_call(), _call()])
+    logs = prof.tables["logs"]
+    declared = sum((r.get("tokens_entree") or 0) + (r.get("tokens_sortie") or 0) for r in logs)
+    assert declared == 2 * (1500 + 300)
+    assert logs[-1]["tokens_entree"] is None
+    assert logs[-1]["extra"]["tokens_declares"] == "lignes appel_llm"
+
+
+def test_cycle_without_llm_call_declares_its_tokens_in_the_summary(prof: FakeProf) -> None:
+    summary = {"llm": {"model": "claude-haiku-5-5", "tokens": {"input": 800, "output": 600}}}
+    with _client(prof) as api:
+        api.record_run("c-005", summary)
+    [log] = prof.tables["logs"]
+    assert (log["tokens_entree"], log["tokens_sortie"]) == (800, 600)
+
+
 def test_slow_server_never_doubles_a_batch_of_logs(prof: FakeProf) -> None:
     # Bug du 09/12 : lot enregistré, réponse perdue, lot renvoyé → tokens comptés deux fois.
     prof.post_failures = ["after_write"]

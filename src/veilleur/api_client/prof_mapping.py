@@ -306,8 +306,19 @@ def question_from_prof(data: dict[str, Any]) -> Question | None:
 # ─── Logs ──────────────────────────────────────────────────────────
 
 
-def run_log(run_id: str, summary: dict[str, Any], *, failed: str | None = None) -> dict[str, Any]:
-    """Résumé lisible d'un cycle, en fin de run (journal de confiance côté équipe)."""
+def run_log(
+    run_id: str,
+    summary: dict[str, Any],
+    *,
+    failed: str | None = None,
+    calls_logged: bool = False,
+) -> dict[str, Any]:
+    """Résumé lisible d'un cycle, en fin de run (journal de confiance côté équipe).
+
+    ``calls_logged`` : les appels au LLM du cycle ont déjà leur ligne ``appel_llm`` avec
+    leurs tokens. Le résumé n'en redéclare alors aucun, sinon la somme de la table ``logs``
+    compterait chaque token deux fois ; le total du cycle reste lisible dans ``extra.bilan``.
+    """
     funnel = summary.get("funnel") or {}
     llm = summary.get("llm") or {}
     tokens = llm.get("tokens") or {}
@@ -333,15 +344,21 @@ def run_log(run_id: str, summary: dict[str, Any], *, failed: str | None = None) 
         "statut": "echec" if failed else "succes",
         "resume": phrase[:2000],
         "doutes": "; ".join(doubts) or None,
-        "tokens_entree": (
+        "tokens_entree": None
+        if calls_logged
+        else (
             (tokens.get("input") or 0)
             + (tokens.get("cache_read") or 0)
             + (tokens.get("cache_write") or 0)
         )
         or None,
-        "tokens_sortie": tokens.get("output") or None,
+        "tokens_sortie": None if calls_logged else tokens.get("output") or None,
         "modele": llm.get("model") or None,
-        "extra": {"agent": AGENT, "bilan": summary},
+        "extra": {
+            "agent": AGENT,
+            "bilan": summary,
+            "tokens_declares": "lignes appel_llm" if calls_logged else "ce résumé",
+        },
     }
 
 

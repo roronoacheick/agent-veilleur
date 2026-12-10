@@ -132,11 +132,32 @@ class StateStore:
             (status, _iso(now), json.dumps(summary, ensure_ascii=False, default=str), run_id),
         )
 
-    def fail_run(self, run_id: str, now: datetime, error: str) -> None:
+    def fail_run(
+        self, run_id: str, now: datetime, error: str, summary: dict[str, Any] | None = None
+    ) -> None:
         self._exec(
-            "UPDATE runs SET status = 'failed', finished_at = ?, error = ? WHERE run_id = ?",
-            (_iso(now), error[:2000], run_id),
+            "UPDATE runs SET status = 'failed', finished_at = ?, error = ?, "
+            "summary = COALESCE(?, summary) WHERE run_id = ?",
+            (
+                _iso(now),
+                error[:2000],
+                json.dumps(summary, ensure_ascii=False, default=str) if summary else None,
+                run_id,
+            ),
         )
+
+    def tokens_since(self, since: datetime) -> int:
+        """Tokens LLM déclarés par les cycles commencés depuis ``since`` (plafond de la nuit).
+
+        Les essais à blanc comptent : ils paient le LLM comme les autres. Les cycles en échec
+        aussi, leur résumé est gardé.
+        """
+        rows = self._exec(
+            "SELECT COALESCE(SUM(json_extract(summary, '$.llm.tokens.total')), 0) "
+            "FROM runs WHERE started_at >= ?",
+            (_iso(since),),
+        )
+        return int(rows[0][0] or 0)
 
     def interrupted_runs(self) -> list[RunRecord]:
         """Runs restés « en cours » (crash, arrêt brutal) ou en échec avec écritures en attente."""

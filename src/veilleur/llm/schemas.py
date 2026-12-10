@@ -15,7 +15,7 @@ from typing import Literal, Self
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from veilleur.domain.models import OpportunityType
-from veilleur.text import fold
+from veilleur.text import fold, truncate
 
 TypeLiteral = Literal[
     "scheduled_event", "anniversary", "hot_news", "human_story", "trend", "highlight_day"
@@ -102,7 +102,22 @@ class Assessment(BaseModel):
 
     @classmethod
     def from_output(cls, out: AssessmentOut) -> Assessment:
+        """Répare par une règle ce qui peut l'être sans changer le sens de l'évaluation.
+
+        Une note hors bornes est ramenée dans 0-100 et un texte trop long est coupé :
+        jeter l'évaluation entière ferait payer l'article pour rien (repli heuristique).
+        Un sujet sensible sans raison garde son drapeau, avec une raison générique.
+        Seul un résumé vide ou trop court reste invalide : on ne l'invente pas.
+        """
         data = out.model_dump(exclude={"id"})
+        data["relevance"] = min(100, max(0, data["relevance"]))
+        data["virality"] = min(100, max(0, data["virality"]))
+        data["summary"] = truncate(data["summary"].strip(), 400)
+        data["explanation"] = truncate(data["explanation"].strip(), 200)
+        if data["sensitive"] and not (data["sensitive_reason"] or "").strip():
+            data["sensitive_reason"] = "sujet sensible (raison non précisée)"
+        if data["sensitive_reason"]:
+            data["sensitive_reason"] = truncate(data["sensitive_reason"].strip(), 200)
         if not data["sensitive"]:
             data["sensitive_reason"] = None
         if not is_actionable_question(data["question"]):
@@ -110,6 +125,8 @@ class Assessment(BaseModel):
             data["needs_human"] = False
         if not data["needs_human"]:
             data["question"] = None
+        else:
+            data["question"] = truncate(data["question"].strip(), 500)
         return cls.model_validate(data)
 
 
@@ -209,6 +226,8 @@ class LlmStats:
     deferred: int = 0
     failures: list[str] = field(default_factory=list)
     budget_exhausted: bool = False
+    window_budget: int = 0  # plafond de la nuit (0 = aucun)
+    window_used: int = 0  # tokens déjà dépensés dans la fenêtre avant ce cycle
     usage: Usage = field(default_factory=Usage)
     cost_usd: float = 0.0
     naive_input_tokens: int = 0  # estimation si chaque article brut était envoyé seul

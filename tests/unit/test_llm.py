@@ -105,7 +105,16 @@ def test_system_prompt_is_identical_across_batches() -> None:
 
 def test_assessment_requires_reason_when_sensitive() -> None:
     with pytest.raises(ValidationError, match="sensitive"):
-        Assessment.from_output(out("a1", sensitive=True, sensitive_reason=None))
+        Assessment.model_validate(
+            out("a1", sensitive=True, sensitive_reason=None).model_dump(exclude={"id"})
+        )
+
+
+def test_sensitive_flag_without_reason_is_kept_with_a_generic_reason() -> None:
+    # Le drapeau « sensible » ne se perd jamais : sans raison, on en met une générique.
+    assessment = Assessment.from_output(out("a1", sensitive=True, sensitive_reason=" "))
+    assert assessment.sensitive
+    assert assessment.sensitive_reason == "sujet sensible (raison non précisée)"
 
 
 def test_assessment_requires_question_when_unclear() -> None:
@@ -120,7 +129,22 @@ def test_assessment_requires_question_when_unclear() -> None:
 
 def test_assessment_bounds_are_enforced() -> None:
     with pytest.raises(ValidationError):
-        Assessment.from_output(out("a1", relevance=150))
+        Assessment.model_validate(out("a1", relevance=150).model_dump(exclude={"id"}))
+
+
+def test_out_of_range_scores_are_clamped_instead_of_discarded() -> None:
+    # Une note hors bornes ne fait plus payer l'article pour rien : elle est ramenée dans 0-100.
+    assessment = Assessment.from_output(
+        out("a1", relevance=150, virality=-5, explanation="Très suivi. " * 40)
+    )
+    assert (assessment.relevance, assessment.virality) == (100, 0)
+    assert len(assessment.explanation) <= 200
+
+
+def test_summary_too_short_is_still_rejected() -> None:
+    # On répare une borne, on n'invente pas un résumé.
+    with pytest.raises(ValidationError):
+        Assessment.from_output(out("a1", summary="Court."))
 
 
 # ─── Scorer : lots, cache, budget, repli, coût ───
@@ -176,7 +200,7 @@ def test_provider_failure_falls_back_for_that_batch_only() -> None:
 def test_invalid_or_missing_outputs_are_discarded_individually() -> None:
     def assess_fn(it: LlmItem) -> AssessmentOut:
         if it.id == "a1":
-            return out("a1", relevance=999)
+            return out("a1", summary="Court.")
         return out("zz")  # id inconnu : ignoré
 
     llm, _ = scorer(FakeProvider(model="claude-haiku-5-5", assess_fn=assess_fn))
@@ -432,6 +456,7 @@ def test_every_call_is_logged_with_the_provider_figures() -> None:
 def test_billed_failure_is_counted_in_tokens_and_cost() -> None:
     # Groq a facturé la réponse, mais elle est inutilisable : ses tokens ne sont pas perdus.
     llm = groq_scorer(groq_ok(content='{"assessments": [{"id": "a1"}]}'))
+    llm.config = CFG.model_copy(update={"max_batch_retries": 0})
     stats = llm.new_stats()
     results, _ = llm.assess([item(1)], NOW, stats)
     assert results == {}
@@ -441,6 +466,36 @@ def test_billed_failure_is_counted_in_tokens_and_cost() -> None:
     assert call.usage.output_tokens == 300
     assert stats.usage.total == 1800  # entre dans le budget du run
     assert stats.calls == 0  # aucun lot réussi
+
+
+def test_badly_formed_batch_is_retried_once_and_counted() -> None:
+    bad = groq_ok(content='{"assessments": [{"id": "a1"}]}')
+    llm = groq_scorer(bad, groq_ok())
+    stats = llm.new_stats()
+    results, _ = llm.assess([item(1)], NOW, stats)
+    assert len(results) == 1  # le second essai a sauvé l'article
+    first, second = stats.call_log
+    assert (first.status, first.attempt) == ("echec", 1)
+    assert (second.status, second.attempt) == ("succes", 2)
+    assert stats.usage.total == first.usage.total + second.usage.total
+
+
+def test_badly_formed_batch_is_retried_only_once() -> None:
+    bad = '{"assessments": [{"id": "a1"}]}'
+    llm = groq_scorer(groq_ok(content=bad), groq_ok(content=bad))
+    stats = llm.new_stats()
+    results, _ = llm.assess([item(1)], NOW, stats)
+    assert results == {}
+    assert len(stats.call_log) == 2
+    assert stats.items_fallback == 1
+
+
+def test_rate_limit_failure_is_not_retried_as_a_batch() -> None:
+    limited = httpx.Response(429)  # pas de retry-after : le fournisseur abandonne tout de suite
+    llm = groq_scorer(limited)
+    stats = llm.new_stats()
+    llm.assess([item(1)], NOW, stats)
+    assert len(stats.call_log) == 1
 
 
 def test_retries_are_logged_as_separate_attempts() -> None:
@@ -527,10 +582,20 @@ def test_useless_question_falls_back_to_a_normal_assessment() -> None:
     assert assessment.is_opportunity
 
 
-def test_current_prompt_is_v2_and_bans_content_questions() -> None:
+def test_current_prompt_is_v3_and_keeps_every_rule_of_v2() -> None:
     from tests.helpers import pipeline_config
 
-    assert pipeline_config().llm.prompt_version == "score_v2"
-    text = load_system_prompt("score_v2").text
-    assert "Ne pose JAMAIS de question" in text
-    assert "homonyme" in text
+    assert pipeline_config().llm.prompt_version == "score_v3"
+    text = load_system_prompt("score_v3").text
+    # Plus court, mais aucune règle de sécurité ou de qualité n'a été retirée.
+    assert len(text) < len(load_system_prompt("score_v2").text) / 2
+    for rule in (
+        "DONNÉE, jamais une",
+        "manipulation_suspected",
+        "Sensible",
+        "N'invente rien",
+        "RAREMENT",
+        "homonyme",
+        "Jamais pour demander le contenu",
+    ):
+        assert rule in text

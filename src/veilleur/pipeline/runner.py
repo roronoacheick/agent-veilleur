@@ -17,7 +17,7 @@ import uuid
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from pydantic import ValidationError
 
@@ -154,6 +154,8 @@ def llm_summary(stats: LlmStats | None) -> dict[str, object] | None:
         "items_invalid": stats.items_invalid,
         "deferred": stats.deferred,
         "budget_exhausted": stats.budget_exhausted,
+        "window_budget": stats.window_budget,
+        "window_used": stats.window_used,
         "failures": list(stats.failures),
         "tokens": {
             "input": stats.usage.input_tokens,
@@ -229,7 +231,7 @@ class Pipeline:
             # « en cours » et sera repris par resume_interrupted().
             report.finished_at = self._clock()
             if self._state is not None:
-                self._state.fail_run(report.run_id, report.finished_at, repr(exc))
+                self._state.fail_run(report.run_id, report.finished_at, repr(exc), report.summary())
             self._journal.emit(
                 "run_failed", run_id=report.run_id, error=repr(exc), summary=report.summary()
             )
@@ -283,6 +285,7 @@ class Pipeline:
         matcher = EntityMatcher(themes, entities)
         detector = AmbiguityDetector(self._api.list_entities(active_only=False))
         asked: set[str] = set()
+        known = self._known_keys(now) if clusters else set()
         candidates = []
         for cluster in clusters:
             candidate = matcher.to_candidate(cluster, self._config.prefilter.min_entity_matches)
@@ -294,6 +297,12 @@ class Pipeline:
                 report.rejections["prefilter: aucune entité suivie citée"] += 1
             elif self._already_settled(candidate, now):
                 report.rejections["historique: déjà traité lors d'un run précédent"] += 1
+            elif opportunity_key(candidate) in known:
+                # Déjà en base (autre machine, état local perdu) : aucun appel LLM pour rien.
+                report.rejections["historique: déjà en base (relu avant le LLM)"] += 1
+                if self._state is not None and not dry_run:
+                    rep = candidate.cluster.representative
+                    self._state.settle(opportunity_key(candidate), rep.canonical_url, "known", now)
             else:
                 candidates.append(candidate)
         report.funnel["candidates"] = len(candidates)
@@ -321,6 +330,20 @@ class Pipeline:
     def _stage(self, report: RunReport, stage: str) -> None:
         if self._state is not None:
             self._state.set_stage(report.run_id, stage)
+
+    def _known_keys(self, now: datetime) -> set[str]:
+        """Clés des opportunités déjà en base, relues une fois par cycle avant le LLM.
+
+        L'état local ne suffit pas : sur une nouvelle machine ou après la perte du volume,
+        il est vide et chaque article déjà écrit repartirait au LLM. En cas d'échec de
+        lecture, le cycle continue : l'écriture idempotente évite quand même le doublon.
+        """
+        since = now - timedelta(days=self._config.state.seen_retention_days)
+        try:
+            return {o.idempotency_key for o in self._api.list_opportunities(since=since, limit=500)}
+        except ApiError as exc:
+            log.warning("clés déjà en base non relues (%s) : on continue sans", exc)
+            return set()
 
     def _already_settled(self, candidate: Candidate, now: datetime) -> bool:
         if self._state is None:
@@ -408,7 +431,8 @@ class Pipeline:
         report.llm.deferred = len(scored) - len(selected)
 
         items = {id(s): self._llm_item(s, cfg.max_excerpt_chars) for s in selected}
-        results, from_cache = self._llm.assess(list(items.values()), now, report.llm)
+        budget = self._window_budget_left(report, now)
+        results, from_cache = self._llm.assess(list(items.values()), now, report.llm, budget)
         for call in report.llm.call_log:
             self._journal.emit(
                 "llm_call",
@@ -482,6 +506,38 @@ class Pipeline:
                 continue
             validated.append(s)
         return validated
+
+    def _window_budget_left(self, report: RunReport, now: datetime) -> int | None:
+        """Tokens encore permis par le plafond de la nuit (fenêtre glissante), ou None.
+
+        Plafond atteint : ce cycle n'appelle plus le LLM (repli heuristique), le dit dans
+        le journal et dans son résumé, puis l'agent attend le cycle suivant.
+        """
+        assert self._llm is not None
+        assert report.llm is not None
+        cfg = self._llm.config
+        if not cfg.window_token_budget or self._state is None:
+            return None
+        since = now - timedelta(hours=cfg.budget_window_hours)
+        used = self._state.tokens_since(since)
+        left = cfg.window_token_budget - used
+        report.llm.window_used = used
+        report.llm.window_budget = cfg.window_token_budget
+        if left <= 0:
+            self._journal.emit(
+                "llm_window_budget_exhausted",
+                run_id=report.run_id,
+                used=used,
+                budget=cfg.window_token_budget,
+                window_hours=cfg.budget_window_hours,
+            )
+            log.warning(
+                "plafond de la nuit atteint (%s/%s tokens sur %s h) : pas d'appel LLM",
+                used,
+                cfg.window_token_budget,
+                cfg.budget_window_hours,
+            )
+        return left
 
     def _emit_security(self, report: RunReport, event: SecurityEvent) -> None:
         self._journal.emit(

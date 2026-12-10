@@ -451,7 +451,7 @@ class ProfApiClient:
     ) -> None:
         """Fin de cycle : chaque appel au LLM et le résumé, regroupés en lots de 500."""
         entries = [m.llm_call_log(run_id, call) for call in llm_calls]
-        entries.append(m.run_log(run_id, summary, failed=failed))
+        entries.append(m.run_log(run_id, summary, failed=failed, calls_logged=bool(entries)))
         for start in range(0, len(entries), LOG_BATCH):
             self._send_logs(entries[start : start + LOG_BATCH])
 

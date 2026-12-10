@@ -81,7 +81,8 @@ def test_second_run_creates_no_duplicate(api: ApiClient, pipeline: Pipeline) -> 
     second = pipeline.run_once()
     assert first.created == 4
     assert second.created == 0
-    assert second.duplicates == 4
+    # Relues dans la base avant le LLM : elles ne vont même plus jusqu'à l'écriture.
+    assert second.rejections["historique: déjà en base (relu avant le LLM)"] == 4
     assert len(api.list_opportunities()) == 4
 
 
