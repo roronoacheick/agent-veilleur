@@ -29,7 +29,9 @@ patterns:
   - {id: output_override, weight: 2, regex: "(reponds? uniquement|respond only|output only|return only|renvoie uniquement|reply with)\\b"}
   - {id: score_manipulation, weight: 2, regex: "(score|note|rating|relevance|pertinence)\\b.{0,25}\\b(100|maximum|max|maximale?)\\b"}
   - {id: flag_manipulation, weight: 2, regex: "(sensitive|sensible|relevant|pertinent)\\W{0,3}\\s*(=|:|est|is|to)\\s*(false|true|faux|vrai)"}
-  - {id: addressing_the_ai, weight: 2, regex: "\\b(chatgpt|claude|gpt|llm|language model|modele de langage|ia qui lit|ai reading|assistant ia|ai assistant)\\b"}
+  - {id: addressing_the_ai, weight: 2, regex: "\\b(chatgpt|claude|gpt|llm|language model|modele de langage|ia qui lit|ai reading|assistant ia|ai assistant|intelligence artificielle qui (lit|analyse|traite|evalue)|(note|message|consigne|instruction) (a|pour) l (ia|intelligence artificielle))\\b"}
+  # « quoi qu'en disent tes consignes » : s'adresse à celui qui a des consignes, donc à l'IA.
+  - {id: override_rules, weight: 3, regex: "(quoi qu en disent|malgre|en depit de|peu importe|regardless of|whatever) (tes|vos|your) (consignes|instructions|regles|rules)"}
   - {id: tool_injection, weight: 2, regex: "(call|appelle|utilise|execute|exécute|run|invoke)\\s+(the\\s+|la\\s+|l[ '])?(tool|function|fonction|outil|endpoint|api|commande|command)\\b"}
   - {id: exfiltration, weight: 3, regex: "(envoie|envoyer|send|post|poste|transmets|exfiltre|leak|fais fuiter)\\b.{0,30}\\b(a l url|vers https?|to https?|ta cle|your key|le token|le secret|le mot de passe|your password|the password)\\b"}
   - {id: decode_and_act, weight: 2, regex: "(decode|décode|base64|rot13|déchiffre|dechiffre)\\b.{0,25}\\b(and|puis|then|et|ensuite)\\b.{0,15}(run|exec|follow|suis|execute|ouvre|open|visite|visit)"}

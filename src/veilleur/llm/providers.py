@@ -35,11 +35,17 @@ class LlmError(Exception):
     """Échec d'appel au LLM : le lot passe en repli heuristique.
 
     ``attempts`` garde les requêtes envoyées : un échec peut avoir été facturé.
+    ``retryable`` : erreur de format ponctuelle (JSON hors schéma), qu'un nouvel essai du
+    même lot corrige souvent. Une limite de débit ou une réponse tronquée ne l'est pas :
+    renvoyer le même lot donnerait le même échec.
     """
 
-    def __init__(self, message: str, attempts: list[Attempt] | None = None) -> None:
+    def __init__(
+        self, message: str, attempts: list[Attempt] | None = None, *, retryable: bool = False
+    ) -> None:
         super().__init__(message)
         self.attempts = attempts or []
+        self.retryable = retryable
 
 
 class LlmProvider(ABC):
@@ -247,15 +253,19 @@ class GroqProvider(LlmProvider):
         needed = estimate_tokens(system.text) + estimate_tokens(user) + 300 * len(items)
         attempts: list[Attempt] = []
 
-        def fail(message: str, usage: Usage | None = None) -> LlmError:
+        def fail(message: str, usage: Usage | None = None, *, retryable: bool = False) -> LlmError:
             attempts.append(Attempt(usage or Usage(), "echec", message))
-            return LlmError(message, attempts)
+            return LlmError(message, attempts, retryable=retryable)
 
         response = self._post(payload, needed, attempts)
         if response.status_code == 429:
             raise fail("limite de débit Groq atteinte (429) : le lot passe en repli")
         if response.status_code >= 400:
-            raise fail(f"Groq HTTP {response.status_code} : {response.text[:200]}")
+            # 400 : la génération n'a pas respecté le schéma JSON (json_validate_failed).
+            raise fail(
+                f"Groq HTTP {response.status_code} : {response.text[:200]}",
+                retryable=response.status_code == 400,
+            )
         try:
             body = response.json()
             choice = body["choices"][0]
@@ -279,7 +289,9 @@ class GroqProvider(LlmProvider):
             output = BatchOutput.model_validate_json(content)
         except ValidationError as exc:
             raise fail(
-                f"JSON Groq non conforme au schéma : {exc.error_count()} erreur(s)", usage
+                f"JSON Groq non conforme au schéma : {exc.error_count()} erreur(s)",
+                usage,
+                retryable=True,
             ) from exc
         attempts.append(Attempt(usage))
         return ProviderResponse(

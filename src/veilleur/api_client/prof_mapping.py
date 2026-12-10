@@ -337,10 +337,14 @@ def question_from_prof(data: dict[str, Any]) -> Question | None:
 
 
 def run_log(run_id: str, summary: dict[str, Any], *, failed: str | None = None) -> dict[str, Any]:
-    """Résumé lisible d'un cycle, en fin de run (journal de confiance côté équipe)."""
+    """Résumé lisible d'un cycle, en fin de run (journal de confiance côté équipe).
+
+    Il ne déclare aucun token : chaque appel au LLM a déjà sa ligne ``appel_llm`` (envoyée dès
+    l'étape LLM, ou en fin de cycle si cet envoi a échoué). Les redéclarer ici ferait compter
+    chaque token deux fois dans la table ``logs`` ; le total du cycle reste dans ``extra.bilan``.
+    """
     funnel = summary.get("funnel") or {}
     llm = summary.get("llm") or {}
-    tokens = llm.get("tokens") or {}
     phrase = (
         f"Cycle {run_id} : {funnel.get('collected', 0)} articles lus, "
         f"{funnel.get('candidates', 0)} candidats, {summary.get('created', 0)} opportunités "
@@ -388,15 +392,14 @@ def run_log(run_id: str, summary: dict[str, Any], *, failed: str | None = None) 
         "statut": "echec" if failed else "succes",
         "resume": phrase[:2000],
         "doutes": "; ".join(doubts) or None,
-        "tokens_entree": (
-            (tokens.get("input") or 0)
-            + (tokens.get("cache_read") or 0)
-            + (tokens.get("cache_write") or 0)
-        )
-        or None,
-        "tokens_sortie": tokens.get("output") or None,
+        "tokens_entree": None,
+        "tokens_sortie": None,
         "modele": llm.get("model") or None,
-        "extra": {"agent": AGENT, "bilan": summary},
+        "extra": {
+            "agent": AGENT,
+            "bilan": summary,
+            "tokens_declares": "lignes appel_llm",
+        },
     }
 
 

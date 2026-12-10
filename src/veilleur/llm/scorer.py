@@ -2,7 +2,8 @@
 
 Ordre de sobriété : (1) cache — un article déjà évalué n'est jamais renvoyé ;
 (2) regroupement en lots — le prompt système n'est payé qu'une fois puis lu en cache ;
-(3) budget de tokens par run — au-delà, repli heuristique explicite dans les logs.
+(3) budget de tokens par run et par nuit — au-delà, repli heuristique explicite dans les logs ;
+(4) une erreur de format n'est réessayée qu'une fois, sur le même lot.
 """
 
 from __future__ import annotations
@@ -43,6 +44,7 @@ class LlmScorer:
         self.config = config
         self.cache = cache
         self.system = system_prompt or load_system_prompt(config.prompt_version)
+        self.last_error: LlmError | None = None  # échec du dernier appel (None s'il a réussi)
         self._base = self.system
 
     def use_charter(self, charter: Charter | None) -> None:
@@ -68,9 +70,20 @@ class LlmScorer:
         return estimate_tokens(self.system.text)
 
     def assess(
-        self, items: list[LlmItem], now: datetime, stats: LlmStats, budget: int | None = None
+        self,
+        items: list[LlmItem],
+        now: datetime,
+        stats: LlmStats,
+        budget: int | None = None,
     ) -> tuple[dict[str, Assessment], set[str]]:
-        """Renvoie les évaluations valides (par ``cache_key``) et les clés servies par le cache."""
+        """Renvoie les évaluations valides (par ``cache_key``) et les clés servies par le cache.
+
+        ``budget`` : tokens encore permis à ce cycle (plafond de la nuit déjà entamé) ; le
+        plus petit de ``budget`` et ``run_token_budget`` s'applique.
+        """
+        limit = self.config.run_token_budget
+        if budget is not None:
+            limit = min(limit, max(0, budget))
         results: dict[str, Assessment] = {}
         from_cache: set[str] = set()
         pending: list[LlmItem] = []
@@ -92,13 +105,25 @@ class LlmScorer:
             estimate = (
                 estimate_tokens(user) + self.system_tokens + _EST_OUTPUT_PER_ITEM * len(batch)
             )
-            limit = self.config.run_token_budget if budget is None else budget
-            if stats.usage.total + estimate > min(limit, self.config.run_token_budget):
+            if stats.usage.total + estimate > limit:
                 stats.budget_exhausted = True
                 stats.items_fallback += len(pending) - start
                 break
 
+            calls_before = len(stats.call_log)
             response = self.call_llm(user, batch, stats)
+            retries = 0
+            while (
+                response is None
+                and self.last_error is not None
+                and self.last_error.retryable
+                and retries < self.config.max_batch_retries
+                and stats.usage.total + estimate <= limit
+            ):
+                # Erreur de format ponctuelle : un seul nouvel essai du même lot, compté.
+                retries += 1
+                done = len(stats.call_log) - calls_before
+                response = self.call_llm(user, batch, stats, first_attempt=done + 1)
             if response is None:
                 stats.items_fallback += len(batch)
                 continue
@@ -121,7 +146,12 @@ class LlmScorer:
         return results, from_cache
 
     def call_llm(
-        self, user: str, batch: list[LlmItem], stats: LlmStats, action: str = "appel_llm"
+        self,
+        user: str,
+        batch: list[LlmItem],
+        stats: LlmStats,
+        action: str = "appel_llm",
+        first_attempt: int = 1,
     ) -> ProviderResponse | None:
         """Seul point d'appel au LLM : c'est ici que tout est compté.
 
@@ -132,17 +162,20 @@ class LlmScorer:
         """
         started = time.monotonic()
         response: ProviderResponse | None = None
+        self.last_error = None
         try:
             response = self.provider.assess(self.system, user, batch)
             attempts = response.attempts or [Attempt(response.usage)]
             model = response.model or self.provider.model
         except LlmError as exc:
+            self.last_error = exc
             stats.failures.append(str(exc))
             attempts = exc.attempts or [Attempt(Usage(), "echec", str(exc))]
             model = self.provider.model
         duration_ms = round((time.monotonic() - started) * 1000)
         at = datetime.now(UTC)
-        for number, attempt in enumerate(attempts, start=1):
+        last = first_attempt + len(attempts) - 1
+        for number, attempt in enumerate(attempts, start=first_attempt):
             self._account(stats, attempt.usage)
             stats.call_log.append(
                 LlmCall(
@@ -154,7 +187,7 @@ class LlmScorer:
                     items=len(batch),
                     attempt=number,
                     error=attempt.error,
-                    duration_ms=duration_ms if number == len(attempts) else 0,
+                    duration_ms=duration_ms if number == last else 0,
                 )
             )
         return response

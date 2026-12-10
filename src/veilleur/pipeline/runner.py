@@ -240,7 +240,7 @@ class Pipeline:
             # « en cours » et sera repris par resume_interrupted().
             report.finished_at = self._clock()
             if self._state is not None:
-                self._state.fail_run(report.run_id, report.finished_at, repr(exc))
+                self._state.fail_run(report.run_id, report.finished_at, repr(exc), report.summary())
             self._journal.emit(
                 "run_failed", run_id=report.run_id, error=repr(exc), summary=report.summary()
             )
@@ -295,6 +295,7 @@ class Pipeline:
         matcher = EntityMatcher(themes, entities)
         detector = AmbiguityDetector(self._api.list_entities(active_only=False))
         asked: set[str] = set()
+        known = self._known_keys(now) if clusters else set()
         charter_asked: set[str] = set()
         candidates = []
         for cluster in clusters:
@@ -307,6 +308,12 @@ class Pipeline:
                 report.rejections["prefilter: aucune entité suivie citée"] += 1
             elif self._already_settled(candidate, now):
                 report.rejections["historique: déjà traité lors d'un run précédent"] += 1
+            elif opportunity_key(candidate) in known:
+                # Déjà en base (autre machine, état local perdu) : aucun appel LLM pour rien.
+                report.rejections["historique: déjà en base (relu avant le LLM)"] += 1
+                if self._state is not None and not dry_run:
+                    rep = candidate.cluster.representative
+                    self._state.settle(opportunity_key(candidate), rep.canonical_url, "known", now)
             elif guard is not None and self._ask_about_charter(
                 cluster, guard, charter_asked, report, now
             ):
@@ -354,6 +361,16 @@ class Pipeline:
             "plafond": cfg.window_token_budget,
             "restant": left,
         }
+        if not left:
+            self._journal.emit(
+                "llm_window_budget_exhausted", run_id=report.run_id, **report.token_window
+            )
+            log.warning(
+                "plafond de la nuit atteint (%s/%s tokens sur %s h) : pas d'appel LLM",
+                used,
+                cfg.window_token_budget,
+                cfg.window_hours,
+            )
         return left
 
     def _log_llm_calls(self, report: RunReport) -> None:
@@ -373,6 +390,20 @@ class Pipeline:
     def _stage(self, report: RunReport, stage: str) -> None:
         if self._state is not None:
             self._state.set_stage(report.run_id, stage)
+
+    def _known_keys(self, now: datetime) -> set[str]:
+        """Clés des opportunités déjà en base, relues une fois par cycle avant le LLM.
+
+        L'état local ne suffit pas : sur une nouvelle machine ou après la perte du volume,
+        il est vide et chaque article déjà écrit repartirait au LLM. En cas d'échec de
+        lecture, le cycle continue : l'écriture idempotente évite quand même le doublon.
+        """
+        since = now - timedelta(days=self._config.state.seen_retention_days)
+        try:
+            return {o.idempotency_key for o in self._api.list_opportunities(since=since, limit=500)}
+        except ApiError as exc:
+            log.warning("clés déjà en base non relues (%s) : on continue sans", exc)
+            return set()
 
     def _already_settled(self, candidate: Candidate, now: datetime) -> bool:
         if self._state is None:
